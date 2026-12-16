@@ -1,0 +1,69 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by lombok.permit.Permit
+WARNING: Please consider reporting this to the maintainers of class lombok.permit.Permit
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+20:52:28.593 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.hui.signaldeck.SignalDeckApplicationTests]: SignalDeckApplicationTests does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+20:52:28.814 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.hui.signaldeck.SignalDeckApplication for test class com.hui.signaldeck.SignalDeckApplicationTests
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.2.0)
+
+2026-12-16T20:52:29.584+08:00  INFO 12816 --- [SignalDeck] [           main] c.h.s.SignalDeckApplicationTests         : Starting SignalDeckApplicationTests using Java 24.0.1 with PID 12816 (started by lenovo in D:\SignalDeck)
+2026-12-16T20:52:29.590+08:00  INFO 12816 --- [SignalDeck] [           main] c.h.s.SignalDeckApplicationTests         : The following 1 profile is active: "local"
+  __  __       _           _   _       _____ _           
+ |  \/  |_   _| |__   __ _| |_(_)___  |  ___| | _____  __
+ | |\/| | | | | '_ \ / _` | __| / __| | |_  | |/ _ \ \/ /
+ | |  | | |_| | |_) | (_| | |_| \__ \ |  _| | |  __/>  < 
+ |_|  |_|\__, |_.__/ \__,_|\__|_|___/ |_|   |_|\___/_/\_\
+         |___/ v1.11.8 https://mybatis-flex.com
+2026-12-16T20:52:32.248+08:00  INFO 12816 --- [SignalDeck] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-16T20:52:32.666+08:00  INFO 12816 --- [SignalDeck] [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection conn0: url=jdbc:h2:mem:signaldeck user=SA
+2026-12-16T20:52:32.673+08:00  INFO 12816 --- [SignalDeck] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-16T20:52:35.253+08:00  INFO 12816 --- [SignalDeck] [           main] c.h.s.SignalDeckApplicationTests         : Started SignalDeckApplicationTests in 6.236 seconds (process running for 7.747)
+2026-12-16T20:52:35.263+08:00  WARN 12816 --- [SignalDeck] [           main] o.s.core.events.SpringDocAppInitializer  : SpringDoc /v3/api-docs endpoint is enabled by default. To disable it in production, set the property 'springdoc.api-docs.enabled=false'
+2026-12-16T20:52:35.265+08:00  WARN 12816 --- [SignalDeck] [           main] o.s.core.events.SpringDocAppInitializer  : SpringDoc /swagger-ui.html endpoint is enabled by default. To disable it in production, set the property 'springdoc.swagger-ui.enabled=false'
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+WARNING: A Java agent has been loaded dynamically (C:\Users\lenovo\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.17\byte-buddy-agent-1.18.17.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.2.0)
+
+2026-12-16T20:52:43.044+08:00  INFO 18512 --- [SignalDeck] [           main] c.hui.signaldeck.SignalDeckApplication   : Starting SignalDeckApplication using Java 24.0.1 with PID 18512 (D:\SignalDeck\target\classes started by lenovo in D:\SignalDeck)
+2026-12-16T20:52:43.047+08:00  INFO 18512 --- [SignalDeck] [           main] c.hui.signaldeck.SignalDeckApplication   : No active profile set, falling back to 1 default profile: "local"
+2026-12-16T20:52:44.392+08:00  INFO 18512 --- [SignalDeck] [           main] o.s.boot.tomcat.TomcatWebServer          : Tomcat initialized with port 8080 (http)
+2026-12-16T20:52:44.410+08:00  INFO 18512 --- [SignalDeck] [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-12-16T20:52:44.411+08:00  INFO 18512 --- [SignalDeck] [           main] o.apache.catalina.core.StandardEngine    : Starting Servlet engine: [Apache Tomcat/11.0.27]
+2026-12-16T20:52:44.535+08:00  INFO 18512 --- [SignalDeck] [           main] b.w.c.s.WebApplicationContextInitializer : Root WebApplicationContext: initialization completed in 1422 ms
+  __  __       _           _   _       _____ _           
+ |  \/  |_   _| |__   __ _| |_(_)___  |  ___| | _____  __
+ | |\/| | | | | '_ \ / _` | __| / __| | |_  | |/ _ \ \/ /
+ | |  | | |_| | |_) | (_| | |_| \__ \ |  _| | |  __/>  < 
+ |_|  |_|\__, |_.__/ \__,_|\__|_|___/ |_|   |_|\___/_/\_\
+         |___/ v1.11.8 https://mybatis-flex.com
+2026-12-16T20:52:44.826+08:00  INFO 18512 --- [SignalDeck] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-16T20:52:44.998+08:00  INFO 18512 --- [SignalDeck] [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection conn0: url=jdbc:h2:mem:signaldeck user=SA
+2026-12-16T20:52:44.999+08:00  INFO 18512 --- [SignalDeck] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-16T20:52:45.741+08:00  INFO 18512 --- [SignalDeck] [           main] o.s.boot.tomcat.TomcatWebServer          : Tomcat started on port 8080 (http) with context path '/'
+2026-12-16T20:52:45.747+08:00  INFO 18512 --- [SignalDeck] [           main] c.hui.signaldeck.SignalDeckApplication   : Started SignalDeckApplication in 3.177 seconds (process running for 3.798)
+2026-12-16T20:52:45.750+08:00  WARN 18512 --- [SignalDeck] [           main] o.s.core.events.SpringDocAppInitializer  : SpringDoc /v3/api-docs endpoint is enabled by default. To disable it in production, set the property 'springdoc.api-docs.enabled=false'
+2026-12-16T20:52:45.750+08:00  WARN 18512 --- [SignalDeck] [           main] o.s.core.events.SpringDocAppInitializer  : SpringDoc /swagger-ui.html endpoint is enabled by default. To disable it in production, set the property 'springdoc.swagger-ui.enabled=false'
+2026-12-16T21:00:07.713+08:00  INFO 18512 --- [SignalDeck] [nio-8080-exec-1] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring DispatcherServlet 'dispatcherServlet'
+2026-12-16T21:00:07.713+08:00  INFO 18512 --- [SignalDeck] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet        : Initializing Servlet 'dispatcherServlet'
+2026-12-16T21:00:07.716+08:00  INFO 18512 --- [SignalDeck] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet        : Completed initialization in 1 ms
+2026-12-16T21:03:15.775+08:00  INFO 18512 --- [SignalDeck] [nio-8080-exec-8] o.springdoc.api.AbstractOpenApiResource  : Init duration for springdoc-openapi is: 371 ms
