@@ -1,0 +1,70 @@
+export const stocks = [
+  ['上证指数', '000001', 3382.18, 0.68],
+  ['深证成指', '399001', 10584.32, -0.42],
+  ['创业板指', '399006', 2186.65, 1.12],
+  ['贵州茅台', '600519', 1742.5, 0.86],
+  ['宁德时代', '300750', 184.2, -1.35],
+  ['招商银行', '600036', 35.88, 0.56],
+  ['比亚迪', '002594', 252.3, 2.04],
+  ['中国平安', '601318', 48.76, -0.73],
+  ['中芯国际', '688981', 91.22, 1.35],
+  ['东方财富', '300059', 23.68, -0.85],
+  ['紫金矿业', '601899', 26.52, 1.52],
+  ['长江电力', '600900', 25.82, -0.23],
+].map(([name, code, price, change]) => ({ name, code, price, change }))
+export const price = (n) =>
+  n.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+export const pct = (s) => (s.change > 0 ? '+' : '') + s.change.toFixed(2) + '%'
+export const color = (s) => (s.change > 0 ? 'up' : 'down')
+const pad = (n) => String(n).padStart(2, '0')
+
+// Generate reproducible demo series, ending at the quoted price.
+export function series(s, period = 0) {
+  let seed = Number(s.code) + period * 50
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const count = period ? 60 : 241
+  let walk = 0
+  const path = Array.from({ length: count }, () => (walk += rand() - 0.5))
+  const scale = period ? 0.018 : 0.0016
+  let previous = s.price / (1 + s.change / 100)
+  const date = new Date(2026, 11, 16)
+  const dates = []
+  for (let i = 0; i < count; i++) {
+    dates.unshift(
+      period === 3
+        ? date.getFullYear() + '-' + pad(date.getMonth() + 1)
+        : pad(date.getMonth() + 1) + '/' + pad(date.getDate()),
+    )
+    if (period === 3) date.setMonth(date.getMonth() - 1)
+    else
+      do date.setDate(date.getDate() - (period === 2 ? 7 : 1))
+      while (date.getDay() % 6 === 0)
+  }
+  return path.map((x, i) => {
+    const t = i / (count - 1)
+    const close =
+      s.price *
+      (1 +
+        (x - path.at(-1) * t) * scale -
+        (((1 - t) * s.change) / 100) * (period ? 5 : 1.6))
+    const open = i ? previous : close
+    previous = close
+    const time = 570 + i + (i > 120 ? 90 : 0)
+    return {
+      label: period
+        ? dates[i]
+        : pad(Math.floor(time / 60)) + ':' + pad(time % 60),
+      close: +close.toFixed(2),
+      volume: Math.round((0.2 + rand()) * (1 + Math.pow(2 * t - 1, 6)) * 15000),
+      candle: [
+        open,
+        close,
+        Math.min(open, close) - (rand() * s.price * scale) / 2,
+        Math.max(open, close) + (rand() * s.price * scale) / 2,
+      ].map((v) => +v.toFixed(2)),
+    }
+  })
+}
