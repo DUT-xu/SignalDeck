@@ -95,3 +95,13 @@ export function points(prices) {
     )
     .join(' ')
 }
+
+// 与指数概览口径一致，近 20 日只取已完成且有收盘价的交易日。
+export function dailyTrend(rows) {
+  return points(
+    rows
+      .filter((r) => !r.partial && Number.isFinite(r.candle[1]))
+      .slice(-20)
+      .map((r) => r.candle[1]),
+  )
+}

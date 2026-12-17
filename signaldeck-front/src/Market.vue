@@ -9,11 +9,17 @@ import {
   X,
   LogOut,
   RefreshCw,
+  Moon,
+  Sun,
+  Maximize,
+  Minimize,
 } from 'lucide-vue-next'
 import Brand from './Brand.vue'
+import TrendLine from './TrendLine.vue'
 import { price, pct, color } from './market'
 import { isIndex, timestamp } from './quotes'
 import { useMarket } from './useMarket'
+import { useMarketLayout } from './useMarketLayout'
 
 const Chart = defineAsyncComponent(() => import('./Chart.vue'))
 const props = defineProps(['user'])
@@ -48,6 +54,11 @@ const overviewTime = computed(() =>
   timestamp(overview.value.find((s) => s.time)?.time),
 )
 const watching = computed(() => tab.value === '自选股')
+const {
+  dark, workspace, expanded, dragging, columns, ratio, min, max,
+  startDrag, move, stopDrag, reset, resizeKey,
+} = useMarketLayout(panel, watching, selected)
+const split = computed(() => watching.value && selected.value && !expanded.value)
 const inWatchlist = computed(() => watched.value.includes(selected.value?.code))
 const watchFull = computed(() => !preview && watched.value.length >= 20)
 const failed = computed(() =>
@@ -67,7 +78,7 @@ function submitSearch() {
 }
 </script>
 <template>
-  <div class="market" @click="panel = ''" @keydown.esc="panel = ''">
+  <div class="market" :class="{ dark }" @click="panel = ''">
     <header>
       <div class="wrap bar">
         <Brand />
@@ -98,6 +109,15 @@ function submitSearch() {
             @keydown.enter="submitSearch"
           />
         </div>
+        <button
+          class="theme-switch"
+          :aria-label="dark ? '切换浅色模式' : '切换深色模式'"
+          :title="dark ? '切换浅色模式' : '切换深色模式'"
+          @click="dark = !dark"
+        >
+          <Sun v-if="dark" :size="20" />
+          <Moon v-else :size="20" />
+        </button>
         <button aria-label="通知" @click.stop="open('通知')">
           <Bell :size="22" />
         </button>
@@ -222,46 +242,33 @@ function submitSearch() {
       </p>
       <div v-if="!watching" class="indices">
         <button
-          v-for="(s, i) in overview"
+          v-for="s in overview"
           :key="s.code"
           :aria-pressed="selected.code === s.code"
           @click="select(s)"
         >
-          <span
-            >{{ s.name }} <small v-if="s.stale" class="stale">缓存</small>
-            <span :class="color(s)"
-              ><strong>{{ price(s.price) }}</strong> {{ pct(s) }}</span
-            >
+          <span class="index-data">
+            {{ s.name }} <small v-if="s.stale" class="stale">缓存</small>
+            <strong :class="color(s)">{{ price(s.price) }}</strong>
+            <span :class="color(s)">
+              <span v-if="Number.isFinite(s.delta)" class="delta">
+                {{ s.delta > 0 ? '+' : '' }}{{ price(s.delta) }}
+              </span>
+              {{ pct(s) }}
+            </span>
           </span>
-          <svg
-            v-if="s.points"
-            :class="color(s)"
-            viewBox="0 0 120 60"
-            role="img"
-            :aria-label="preview ? '模拟走势' : '最近交易日收盘走势'"
-          >
-            <title>{{ preview ? '模拟走势' : '近 20 个交易日收盘走势' }}</title>
-            <linearGradient :id="'g' + i" x2="0" y2="1">
-              <stop stop-color="currentColor" stop-opacity=".23" />
-              <stop offset="1" stop-color="currentColor" stop-opacity="0" />
-            </linearGradient>
-            <polygon
-              :points="'0,60 ' + s.points + ' 120,60'"
-              :fill="'url(#g' + i + ')'"
-            />
-            <polyline
-              :points="s.points"
-              stroke="currentColor"
-              stroke-width="1.6"
-              fill="none"
-            />
-          </svg>
+          <TrendLine :stock="s" />
         </button>
       </div>
-      <div :class="{ columns: watching }">
-        <section v-if="watching" class="watch" aria-label="自选股列表">
+      <div
+        ref="workspace"
+        class="workspace"
+        :class="{ columns: split, expanded, dragging }"
+        :style="columns"
+      >
+        <section v-if="watching" v-show="!expanded" class="watch" aria-label="自选股列表">
           <div v-if="list.length" class="row captions">
-            <span>名称</span><span>最新价</span><span>涨跌幅</span>
+            <span>名称</span><span>近 20 日</span><span>最新价</span><span>涨跌幅</span>
           </div>
           <button
             class="row"
@@ -275,6 +282,7 @@ function submitSearch() {
               >{{ s.name
               }}<small v-if="s.name !== s.code">{{ s.code }}</small></span
             >
+            <TrendLine :stock="s" />
             <span :class="color(s)">{{ price(s.price) }}</span>
             <span :class="color(s)"
               >{{ pct(s)
@@ -289,9 +297,27 @@ function submitSearch() {
             <Plus :size="18" /> 添加自选股
           </button>
         </section>
+        <div
+          v-if="split"
+          class="divider"
+          tabindex="0"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整自选股列表宽度"
+          :aria-valuemin="min"
+          :aria-valuemax="max"
+          :aria-valuenow="ratio"
+          :aria-valuetext="ratio + '% / ' + (100 - ratio) + '%'"
+          title="拖动调整宽度，双击恢复默认"
+          @pointerdown="startDrag"
+          @pointermove="move"
+          @lostpointercapture="stopDrag"
+          @dblclick="reset"
+          @keydown="resizeKey"
+        ></div>
         <section v-if="selected" class="prices">
           <div class="top">
-            <div>
+            <div class="quote-title">
               <h2>
                 {{ selected.name }}
                 <small v-if="selected.name !== selected.code">{{
@@ -304,7 +330,7 @@ function submitSearch() {
                   :disabled="watchFull && !inWatchlist"
                   @click="toggle(selected)"
                 >
-                  <Star :size="20" :fill="inWatchlist ? '#ffbf33' : 'none'" />
+                  <Star :size="19" :fill="inWatchlist ? '#eda923' : 'none'" :color="inWatchlist ? '#eda923' : 'currentColor'" />
                 </button>
               </h2>
               <span :class="color(selected)"
@@ -314,25 +340,49 @@ function submitSearch() {
               >
             </div>
             <div class="tabs">
+              <div class="periods">
               <button
                 v-for="(t, i) in periods"
                 :key="t"
                 v-show="preview || i > 0"
                 :class="{ active: period === i }"
+                :aria-pressed="period === i"
                 @click="period = i"
               >
                 {{ t }}
               </button>
-              <select
-                v-if="!preview && !isIndex(selected.code)"
-                v-model="adjust"
-                aria-label="复权方式"
+              </div>
+              <button
+                v-if="watching"
+                class="expand"
+                :aria-label="expanded ? '还原自选股列表' : '最大化图表'"
+                :title="expanded ? '还原自选股列表 (Esc)' : '最大化图表'"
+                @click="expanded = !expanded"
               >
-                <option value="forward">前复权</option>
-                <option value="none">不复权</option>
-                <option value="backward">后复权</option>
-              </select>
+                <Minimize v-if="expanded" :size="17" />
+                <Maximize v-else :size="17" />
+              </button>
             </div>
+          </div>
+          <Chart
+            v-if="chartRows.length"
+            :stock="selected"
+            :period="period"
+            :rows="chartRows"
+            :preview="preview"
+            :dark="dark"
+          />
+          <div v-else class="chart placeholder" role="status">
+            {{
+              status.bars === 'loading'
+                ? '正在加载走势…'
+                : status.bars === 'error'
+                  ? '暂时无法获取走势'
+                  : '该时间段暂无数据'
+            }}
+            <button v-if="status.bars === 'error'" @click="loadHistory()">
+              重新加载
+            </button>
           </div>
           <div v-if="!preview" class="chart-meta">
             <span v-if="selected.time"
@@ -347,25 +397,15 @@ function submitSearch() {
               v-if="chartStale || (status.bars === 'error' && chartRows.length)"
               >当前图表未更新</span
             >
-          </div>
-          <Chart
-            v-if="chartRows.length"
-            :stock="selected"
-            :period="period"
-            :rows="chartRows"
-            :preview="preview"
-          />
-          <div v-else class="chart placeholder" role="status">
-            {{
-              status.bars === 'loading'
-                ? '正在加载走势…'
-                : status.bars === 'error'
-                  ? '暂时无法获取走势'
-                  : '该时间段暂无数据'
-            }}
-            <button v-if="status.bars === 'error'" @click="loadHistory()">
-              重新加载
-            </button>
+            <select
+              v-if="!isIndex(selected.code)"
+              v-model="adjust"
+              aria-label="复权方式"
+            >
+              <option value="forward">前复权</option>
+              <option value="none">不复权</option>
+              <option value="backward">后复权</option>
+            </select>
           </div>
         </section>
       </div>

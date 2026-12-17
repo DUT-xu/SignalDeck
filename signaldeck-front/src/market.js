@@ -30,10 +30,24 @@ export const color = (s) =>
 export const candleColors = { up: '#ed303b', down: '#069454', flat: '#98a2b3' }
 
 // 量柱跟随本周期的开收价，不能用相对昨收的涨跌幅判断。
-export function volumeColor([open, close]) {
+export function volumeColor([open, close], colors = candleColors) {
   if (!Number.isFinite(open) || !Number.isFinite(close) || open === close)
-    return candleColors.flat
-  return close > open ? candleColors.up : candleColors.down
+    return colors.flat
+  return close > open ? colors.up : colors.down
+}
+
+// 均线分别按当前日、周或月 K 线的收盘价计算，不跨过缺失值拼接周期。
+export function movingAverage(rows, size) {
+  return rows.map((_, i) => {
+    if (i + 1 < size) return null
+    let sum = 0
+    for (let j = i + 1 - size; j <= i; j++) {
+      const close = rows[j].candle[1]
+      if (!Number.isFinite(close)) return null
+      sum += close
+    }
+    return sum / size
+  })
 }
 
 const volumeFormat = new Intl.NumberFormat('zh-CN', {

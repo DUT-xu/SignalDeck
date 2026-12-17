@@ -9,7 +9,10 @@ import {
   barQuery,
   candles,
   points,
+  dailyTrend,
 } from './quotes'
+
+const HISTORY_TTL = 5 * 60 * 1000
 
 function stored(key, fallback) {
   try {
@@ -36,7 +39,7 @@ export function useMarket(user, expire) {
   const tab = ref('行情')
   const indexCode = ref(catalog[0].code)
   const watchCode = ref()
-  const period = ref(preview ? 0 : 1)
+  const period = ref(1)
   const adjust = ref('forward')
   const status = reactive({ overview: '', quotes: '', bars: '', search: '' })
   const results = ref([])
@@ -47,6 +50,7 @@ export function useMarket(user, expire) {
     quotes = ref({})
   const chartStale = ref(false)
   const controllers = new Map()
+  const trends = reactive(new Map())
 
   // 各区域独立取消过时请求，避免切换标的、周期或搜索词后旧响应覆盖新结果。
   async function load(path, params, apply, quiet = false) {
@@ -74,37 +78,38 @@ export function useMarket(user, expire) {
       if (item.name) names[item.thscode] = item.name
       records[item.thscode] = {
         price: item.lastPrice,
+        delta: item.change,
         change: item.changePct,
         time: item.snapshotTime,
         stale: item.stale,
-        points: points((item.recentCloses || []).map((row) => row.close)),
+        points: points((item.recentCloses || []).slice(-20).map((row) => row.close)),
       }
     }
     return records
   }
 
   function instrument(code) {
-    if (preview) return stocks.find((s) => s.code === code)
+    if (preview) {
+      const stock = stocks.find((s) => s.code === code)
+      if (!stock) return
+      return {
+        ...stock,
+        delta: stock.price - stock.price / (1 + stock.change / 100),
+        points: dailyTrend(series(stock, 1)),
+      }
+    }
     const source = isIndex(code) ? 'overview' : 'quotes'
     const data = (isIndex(code) ? snapshots : quotes).value[code]
     return {
       code,
       name: names[code] || code,
       ...data,
+      points: data?.points || trends.get(code)?.points,
       stale: data?.stale || Boolean(data && status[source] === 'error'),
     }
   }
   const overview = computed(() =>
-    preview
-      ? stocks.slice(0, 3).map((s) => ({
-          ...s,
-          points: points(
-            series(s)
-              .filter((_, i) => i % 3 === 0)
-              .map((r) => r.close),
-          ),
-        }))
-      : indices.map((s) => instrument(s.code)),
+    (preview ? stocks.slice(0, 3) : indices).map((s) => instrument(s.code)),
   )
   const list = computed(() => watched.value.map(instrument).filter(Boolean))
   const selectedCode = computed(() =>
@@ -131,6 +136,50 @@ export function useMarket(user, expire) {
   const chartRows = computed(() =>
     preview && selected.value ? series(selected.value, period.value) : rows.value,
   )
+
+  // 快照不带个股历史。选中股票的前复权日线直接复用主图，其他股票分两路补齐。
+  const trendCodes = computed(() => {
+    if (tab.value !== '自选股') return ''
+    const shared = period.value === 1 && adjust.value === 'forward'
+    return watched.value
+      .filter((code) => !isIndex(code) && !(shared && code === selectedCode.value))
+      .join(',')
+  })
+  function rememberTrend(code, bars) {
+    if (!watched.value.includes(code)) return
+    trends.set(code, { points: dailyTrend(bars), time: Date.now() })
+  }
+  async function loadTrends() {
+    controllers.get('trends')?.abort()
+    controllers.delete('trends')
+    const queue = trendCodes.value.split(',').filter((code) =>
+      code && !quotes.value[code]?.points &&
+      Date.now() - (trends.get(code)?.time ?? 0) >= HISTORY_TTL,
+    )
+    if (!queue.length) return
+    const controller = new AbortController()
+    controllers.set('trends', controller)
+    async function worker() {
+      while (queue.length && !controller.signal.aborted) {
+        const code = queue.shift()
+        const params = barQuery(code, 1, 'forward')
+        try {
+          const data = await marketApi('bars', params, controller.signal)
+          if (!controller.signal.aborted) rememberTrend(code, candles(data, params))
+        } catch (error) {
+          if (controller.signal.aborted) return
+          if (error.message === 'expired') {
+            controller.abort()
+            return expire()
+          }
+          // 单只股票的小图失败不影响报价和主图，下一轮再重试。
+          trends.delete(code)
+        }
+      }
+    }
+    await Promise.all([worker(), worker()])
+    if (controllers.get('trends') === controller) controllers.delete('trends')
+  }
 
   function loadOverview(quiet = false) {
     return load(
@@ -177,6 +226,8 @@ export function useMarket(user, expire) {
       params,
       (data) => {
         rows.value = candles(data, params)
+        if (params.interval === '1d' && params.adjust === 'forward')
+          rememberTrend(params.code, rows.value)
         chartStale.value = !!data.stale
       },
       quiet,
@@ -190,6 +241,7 @@ export function useMarket(user, expire) {
       watched.value.push(s.code)
     } else {
       watched.value.splice(i, 1)
+      trends.delete(s.code)
       if (watchCode.value === s.code) watchCode.value = undefined
     }
     localStorage.setItem(storageKey, JSON.stringify(watched.value))
@@ -226,11 +278,12 @@ export function useMarket(user, expire) {
     if (!controllers.has('quotes')) loadQuotes(true)
     if (
       !controllers.has('bars') &&
-      (manual || Date.now() - lastHistory >= 300000)
+      (manual || Date.now() - lastHistory >= HISTORY_TTL)
     ) {
       lastHistory = Date.now()
       loadHistory(true)
     }
+    if (!controllers.has('trends')) loadTrends()
   }
   function schedule() {
     clearInterval(timer)
@@ -261,6 +314,7 @@ export function useMarket(user, expire) {
       cleanup(() => clearTimeout(delay))
     })
     watch(stockCodes, () => loadQuotes(), { immediate: true })
+    watch(trendCodes, () => loadTrends())
     watch(
       [selectedCode, period, adjust],
       () => {
