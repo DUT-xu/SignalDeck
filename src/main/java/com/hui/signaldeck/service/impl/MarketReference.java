@@ -1,0 +1,150 @@
+package com.hui.signaldeck.service.impl;
+
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.hui.signaldeck.exception.BusinessException;
+import com.hui.signaldeck.exception.ErrorCode;
+import com.hui.signaldeck.integration.fuyao.FuyaoClient;
+import com.hui.signaldeck.integration.fuyao.FuyaoFailure;
+import com.hui.signaldeck.model.vo.market.MarketViews.Instrument;
+import lombok.extern.slf4j.Slf4j;
+
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+
+@Slf4j
+/** 维护首版支持的指数、个股名称和交易日历，供行情及历史查询共享。 */
+final class MarketReference {
+    static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    static final List<String> INDICES = List.of("000001.SH", "399001.SZ", "399006.SZ");
+    static final Map<String,String> NAMES = Map.of(
+            "000001.SH", "上证指数", "399001.SZ", "深证成指", "399006.SZ", "创业板指");
+    private static final Pattern CODE = Pattern.compile("[0-9]{6}\\.(SH|SZ|BJ)");
+    private final FuyaoClient client;
+    private final Clock clock;
+    private final Cache<Search, List<Instrument>> searches = Caffeine.newBuilder()
+            .maximumSize(1000).expireAfterWrite(Duration.ofMinutes(5)).build();
+    private final Cache<String,String> searchNames = Caffeine.newBuilder()
+            .maximumSize(2000).expireAfterWrite(Duration.ofDays(1)).build();
+    private final Cache<LocalDate, Set<LocalDate>> calendars = Caffeine.newBuilder().maximumSize(2).build();
+    private final ExecutorService loader = Executors.newSingleThreadExecutor();
+    private volatile Map<String,String> names = Map.of();
+    private volatile Instant nextRefresh = Instant.MIN;
+    private volatile Instant calendarRetry = Instant.MIN;
+    private record Search(String q, int limit) {}
+
+    MarketReference(FuyaoClient client, Clock clock) {
+        this.client = client;
+        this.clock = clock;
+    }
+
+    static BusinessException invalid() {
+        return new BusinessException(ErrorCode.PARAMS_ERROR, "请检查行情查询参数");
+    }
+
+    /** 只校验并规范化完整代码的格式。不能从六位数字推断交易所，例如 000001.SH 和 000001.SZ。 */
+    static String code(String raw) {
+        if (raw == null) throw invalid();
+        String code = raw.strip().toUpperCase(Locale.ROOT);
+        if (!CODE.matcher(code).matches()) throw invalid();
+        return code;
+    }
+
+    static boolean index(String code) {
+        return NAMES.containsKey(code);
+    }
+
+    List<Instrument> search(String keyword, int limit) {
+        if (keyword == null || keyword.isBlank() || keyword.strip().length() > 40 || limit < 1 || limit > 20)
+            throw invalid();
+        List<Instrument> matches = searches.get(new Search(keyword.strip(), limit), key ->
+                client.search(key.q(), key.limit()).stream()
+                        .filter(s -> s.thscode() != null && CODE.matcher(s.thscode()).matches())
+                        .filter(s -> index(s.thscode()) ? "a-share-index".equals(s.asset_type())
+                                : "a-share".equals(s.asset_type()))
+                        .limit(key.limit())
+                        .map(s -> new Instrument(s.thscode(), s.thscode().substring(0,6),
+                                NAMES.getOrDefault(s.thscode(), s.name()), s.thscode().substring(7), s.asset_type()))
+                        .toList());
+        for (var item : matches) {
+            if (item.name() != null) searchNames.put(item.thscode(), item.name());
+        }
+        return matches;
+    }
+
+    /** 快照不含中文名。首次加载代码表时先尝试使用搜索结果，仍未命中则允许返回 null。 */
+    String name(String code) {
+        if (index(code)) return NAMES.get(code);
+        refreshDirectory();
+        return names.getOrDefault(code, searchNames.getIfPresent(code));
+    }
+
+    /**
+     * 按需异步刷新，避免行情请求等待全市场分页下载。
+     * 所有分页获取完毕后一次性替换只读映射，失败时继续使用上一版。
+     */
+    private synchronized void refreshDirectory() {
+        if (!clock.instant().isAfter(nextRefresh)) return;
+        // 标记已有刷新任务，避免下载过程中重复提交。
+        nextRefresh = Instant.MAX;
+        loader.execute(() -> {
+            try {
+                var next = new HashMap<String,String>();
+                int size = 1000;
+                for (int i = 0; i < 50; i++) {
+                    var page = client.directory(i * size, size);
+                    for (var s : page) {
+                        if (s.thscode() != null && s.name() != null && "a-share".equals(s.asset_type()))
+                            next.put(s.thscode(), s.name());
+                    }
+                    if (page.size() < size) {
+                        if (next.isEmpty()) throw FuyaoFailure.unavailable();
+                        names = Map.copyOf(next);
+                        nextRefresh = clock.instant().plus(Duration.ofDays(1));
+                        return;
+                    }
+                }
+                throw FuyaoFailure.unavailable();
+            } catch (RuntimeException failure) {
+                nextRefresh = clock.instant().plusSeconds(300);
+                log.warn("行情名称索引暂时无法更新");
+            }
+        });
+    }
+
+    /**
+     * 以查询当天为缓存键，覆盖指数历史允许的近五年窗口。
+     * 空 Optional 表示日历暂时不可用。此时盘中按交易日处理，聚合线保守标为不完整。
+     */
+    Optional<Set<LocalDate>> calendar() {
+        LocalDate today = LocalDate.now(clock);
+        if (clock.instant().isBefore(calendarRetry)) return Optional.empty();
+        try {
+            return Optional.of(calendars.get(today, day -> {
+                var days = new HashSet<LocalDate>();
+                for (var row : client.calendar(day.minusYears(5), day)) {
+                    if (row.date() == null) throw FuyaoFailure.unavailable();
+                    days.add(LocalDate.parse(row.date(), DateTimeFormatter.BASIC_ISO_DATE));
+                }
+                if (days.isEmpty()) throw FuyaoFailure.unavailable();
+                return Set.copyOf(days);
+            }));
+        } catch (FuyaoFailure | DateTimeParseException ex) {
+            calendarRetry = clock.instant().plusSeconds(60);
+            return Optional.empty();
+        }
+    }
+
+    boolean trading(LocalDate day) {
+        return calendar().map(days -> days.contains(day)).orElse(true);
+    }
+
+    void close() {
+        loader.shutdownNow();
+    }
+}

@@ -1,0 +1,187 @@
+package com.hui.signaldeck.integration.fuyao;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriBuilder;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.net.http.HttpClient;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static com.hui.signaldeck.integration.fuyao.FuyaoData.*;
+
+/** 同花顺 REST 客户端。统一管理服务端密钥、并发上限、响应解析和限流等待。 */
+@Component
+@Slf4j
+public class FuyaoClient {
+    private static final String BASE = "https://fuyao.aicubes.cn";
+    private static final String STOCK = "/api/a-share/prices/";
+    private static final String INDEX = "/api/a-share-index/prices/";
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+
+    private final RestClient http;
+    private final boolean enabled;
+    private final Semaphore slots = new Semaphore(2, true);
+    private final Map<String, Long> deniedUntil = new ConcurrentHashMap<>();
+    private final AtomicLong cooldown = new AtomicLong();
+
+    @Autowired
+    public FuyaoClient(@Value("${fuyao.enabled:false}") boolean enabled,
+                       @Value("${fuyao.api-key:}") String key) {
+        this(BASE, enabled, key, Duration.ofSeconds(4));
+    }
+
+    // 仅在包内开放地址和超时参数，便于契约测试接入本地 HTTP 服务。生产构造器固定使用官方地址。
+    FuyaoClient(String base, boolean enabled, String key, Duration readTimeout) {
+        this.enabled = enabled && !key.isBlank();
+        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NEVER).build());
+        factory.setReadTimeout(readTimeout);
+        this.http = RestClient.builder().baseUrl(base).requestFactory(factory)
+                .defaultHeader("X-api-key", this.enabled ? key.trim() : "")
+                .defaultHeader(HttpHeaders.ACCEPT, "application/json").build();
+        if (enabled && !this.enabled) log.warn("行情模块缺少密钥，已禁用");
+    }
+
+    public boolean enabled() {
+        return enabled;
+    }
+
+    public List<Security> search(String keyword, int limit) {
+        return get("/api/meta/tickers/search", Map.of("q", keyword, "limit", limit,
+                "asset_type", "a-share,a-share-index"), Security.class).item();
+    }
+
+    public List<Security> directory(int offset, int limit) {
+        return get("/api/meta/tickers/list", Map.of("asset_type", "a-share",
+                "offset", offset, "limit", limit), Security.class).item();
+    }
+
+    public List<TradingDay> calendar(LocalDate start, LocalDate end) {
+        return get("/api/a-share/calendar/trading-days", Map.of(
+                "start_date", start.format(DateTimeFormatter.BASIC_ISO_DATE),
+                "end_date", end.format(DateTimeFormatter.BASIC_ISO_DATE)), TradingDay.class).item();
+    }
+
+    public Page<Price> snapshot(boolean index, List<String> codes) {
+        // 个股快照省略代码会进入全市场分页模式，空自选列表不能发给上游。
+        if (codes.isEmpty()) throw new IllegalArgumentException("empty snapshot");
+        return get((index ? INDEX : STOCK) + "snapshot",
+                Map.of("thscodes", String.join(",", codes)), Price.class);
+    }
+
+    public List<Group> history(boolean index, List<String> codes, String interval,
+                               long start, long end, String adjust) {
+        if (codes.isEmpty() || codes.size() > 10) throw new IllegalArgumentException("invalid batch");
+        Map<String, Object> query = new LinkedHashMap<>();
+        query.put("thscodes", String.join(",", codes));
+        query.put("interval", interval);
+        query.put("start", start);
+        query.put("end", end);
+        // 指数没有复权语义，不能把个股默认的前复权参数带到指数接口。
+        if (!index) query.put("adjust", adjust);
+        return get((index ? INDEX : STOCK) + "historical-batch", query, Group.class).item();
+    }
+
+    /** 权限不足只暂停对应接口，触发限流则暂停整个客户端，避免其他接口继续消耗同一密钥的额度。 */
+    private void checkAccess(String path) {
+        if (!enabled) throw new FuyaoFailure(2001);
+        long now = System.currentTimeMillis();
+        if (deniedUntil.getOrDefault(path, 0L) > now) throw new FuyaoFailure(2003);
+        if (cooldown.get() > now) throw new FuyaoFailure(4001);
+    }
+
+    /**
+     * 上游 HTTP 200 仍可能携带非零业务码，HTTP 429 也可能没有 JSON 响应体。
+     * 先处理 HTTP 状态，再检查业务码和 data.item 结构，最后按端点类型解析记录。
+     */
+    private <T> Page<T> get(String path, Map<String, ?> params, Class<T> type) {
+        checkAccess(path);
+        try {
+            if (!slots.tryAcquire(1, TimeUnit.SECONDS)) throw FuyaoFailure.unavailable();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw FuyaoFailure.unavailable();
+        }
+        long started = System.nanoTime();
+        try {
+            // 等待并发许可期间，其他请求可能已经触发限流或权限暂停。
+            checkAccess(path);
+            return http.get().uri(builder -> {
+                UriBuilder uri = builder.path(path);
+                params.forEach((k, v) -> uri.queryParam(k, "{" + k + "}"));
+                return uri.build(params);
+            }).exchange((request, response) -> {
+                int status = response.getStatusCode().value();
+                if (status == 429) throw failure(path, 4001, response.getHeaders());
+                if (status == 401 || status == 403) throw failure(path, 2003, response.getHeaders());
+                if (!response.getStatusCode().is2xxSuccessful()) throw FuyaoFailure.unavailable();
+                JsonNode body = JSON.readTree(response.getBody());
+                if (!body.path("code").isIntegralNumber()) throw FuyaoFailure.unavailable();
+                int code = body.path("code").asInt(-1);
+                String requestId = body.path("request_id").asString("");
+                if (!requestId.matches("[A-Za-z0-9_\\-]{1,100}")) requestId = "-";
+                log.debug("Fuyao path={} status={} code={} requestId={} count={}", path, status, code,
+                        requestId, params.containsKey("thscodes") ? params.get("thscodes").toString().split(",").length : 0);
+                if (code != 0) throw failure(path, code, response.getHeaders());
+                JsonNode data = body.path("data");
+                if (!data.path("item").isArray()) throw FuyaoFailure.unavailable();
+                Page<T> page = JSON.convertValue(data, JSON.getTypeFactory().constructParametricType(Page.class, type));
+                if (page.item().stream().anyMatch(Objects::isNull)) throw FuyaoFailure.unavailable();
+                return page;
+            });
+        } catch (FuyaoFailure ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("Fuyao {} request failed ({})", path, ex.getClass().getSimpleName());
+            throw FuyaoFailure.unavailable();
+        } finally {
+            slots.release();
+            log.debug("Fuyao {} elapsedMs={}", path, (System.nanoTime() - started) / 1_000_000);
+        }
+    }
+
+    private FuyaoFailure failure(String path, int code, HttpHeaders headers) {
+        if (code == 4001) {
+            long until = retryAt(headers.getFirst(HttpHeaders.RETRY_AFTER));
+            cooldown.accumulateAndGet(until, Math::max);
+        } else if (code == 2001 || code == 2003) {
+            deniedUntil.put(path, System.currentTimeMillis() + 300_000);
+            log.warn("Fuyao access denied path={} code={}", path, code);
+        }
+        return new FuyaoFailure(code);
+    }
+
+    /** Retry-After 可表示等待秒数或 HTTP 日期。返回允许再次请求的绝对时间（毫秒）。 */
+    private static long retryAt(String header) {
+        long now = System.currentTimeMillis();
+        if (header != null) {
+            try {
+                if (header.matches("[0-9]{1,9}")) return now + Long.parseLong(header) * 1000L;
+                long date = ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME)
+                        .toInstant().toEpochMilli();
+                if (date > now) return date;
+            } catch (DateTimeParseException ignored) {
+                // 响应头无法解析时使用下方的随机等待时间，减少多个实例同时重试。
+            }
+        }
+        return now + ThreadLocalRandom.current().nextLong(30_000, 35_001);
+    }
+}

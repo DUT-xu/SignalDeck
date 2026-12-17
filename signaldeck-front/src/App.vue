@@ -26,6 +26,11 @@ function reset() {
   password.value = confirm.value = error.value = ''
   visible.value = false
 }
+function sessionExpired() {
+  user.value = null
+  reset()
+  location.replace('#/login')
+}
 window.addEventListener('hashchange', () => {
   reset()
   registering.value = false
@@ -95,10 +100,11 @@ async function logout() {
 
 <template>
   <Market
-    v-if="user || page === '#/preview'"
+    v-if="user || (ready && page === '#/preview')"
     :key="user?.id || 'guest'"
     :user="user"
     @logout="logout"
+    @expired="sessionExpired"
   />
   <main v-else class="login">
     <Brand />
@@ -138,11 +144,7 @@ async function logout() {
       </button>
       <footer>
         {{ registering ? '已有账号？' : '还没有账号？'
-        }}<button
-          type="button"
-          :disabled="busy"
-          @click="switchMode"
-        >
+        }}<button type="button" :disabled="busy" @click="switchMode">
           {{ registering ? '返回登录' : '立即注册' }}
         </button>
       </footer>

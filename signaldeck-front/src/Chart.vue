@@ -4,7 +4,7 @@ import { init, use, graphic } from 'echarts/core'
 import { LineChart, CandlestickChart, BarChart } from 'echarts/charts'
 import { TooltipComponent, GridComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { series } from './market'
+import { candleColors, formatVolume, volumeColor } from './market'
 use([
   LineChart,
   CandlestickChart,
@@ -13,11 +13,11 @@ use([
   GridComponent,
   CanvasRenderer,
 ])
-const props = defineProps(['stock', 'period'])
+const props = defineProps(['stock', 'period', 'rows', 'preview'])
 const root = ref()
 let chart, observer
 function draw() {
-  const rows = series(props.stock, props.period)
+  const rows = props.rows
   const narrow = root.value.clientWidth < 520
   const axis = {
     type: 'category',
@@ -27,10 +27,33 @@ function draw() {
     axisLine: { show: false },
   }
   const grid = { left: narrow ? 53 : 72, right: 18 }
+  const numeric = (n) =>
+    Number.isFinite(n)
+      ? n.toLocaleString('zh-CN', { maximumFractionDigits: 4 })
+      : '—'
+  function tooltip(items) {
+    const row = rows[items[0]?.dataIndex]
+    if (!row) return ''
+    const values = row.candle
+      ? ['开盘', '收盘', '最低', '最高'].map(
+          (label, i) => label + '  ' + numeric(row.candle[i]),
+        )
+      : ['价格  ' + numeric(row.close)]
+    return [
+      row.label + (row.partial ? '（数据未完整）' : ''),
+      ...values,
+      '成交量  ' + formatVolume(row.volume),
+    ].join('\n')
+  }
   chart.setOption(
     {
       animation: false,
-      tooltip: { trigger: 'axis', confine: true, renderMode: 'richText' },
+      tooltip: {
+        trigger: 'axis',
+        confine: true,
+        renderMode: 'richText',
+        formatter: tooltip,
+      },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: [
         { ...grid, top: 16, height: '71%' },
@@ -65,10 +88,11 @@ function draw() {
               name: '价格',
               data: rows.map((r) => r.candle),
               itemStyle: {
-                color: '#ed303b',
-                color0: '#069454',
-                borderColor: '#ed303b',
-                borderColor0: '#069454',
+                color: candleColors.up,
+                color0: candleColors.down,
+                borderColor: candleColors.up,
+                borderColor0: candleColors.down,
+                borderColorDoji: candleColors.flat,
               },
             }
           : {
@@ -90,7 +114,12 @@ function draw() {
           xAxisIndex: 1,
           yAxisIndex: 1,
           data: rows.map((r) => r.volume),
-          itemStyle: { color: '#86aaff' },
+          itemStyle: props.period
+            ? {
+                color: ({ dataIndex }) => volumeColor(rows[dataIndex].candle),
+                opacity: 0.75,
+              }
+            : { color: '#86aaff' },
         },
       ],
     },
@@ -106,7 +135,7 @@ onMounted(() => {
   observer.observe(root.value)
   draw()
 })
-watch(() => [props.stock, props.period], draw)
+watch(() => [props.rows, props.period], draw)
 onUnmounted(() => {
   observer.disconnect()
   chart.dispose()
@@ -117,6 +146,6 @@ onUnmounted(() => {
     ref="root"
     class="chart"
     role="img"
-    :aria-label="stock.name + '模拟行情图'"
+    :aria-label="stock.name + (preview ? '模拟' : '') + '行情图'"
   ></div>
 </template>

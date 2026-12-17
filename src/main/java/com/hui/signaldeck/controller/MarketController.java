@@ -1,0 +1,120 @@
+package com.hui.signaldeck.controller;
+
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.hui.signaldeck.annotation.AuthCheck;
+import com.hui.signaldeck.common.BaseResponse;
+import com.hui.signaldeck.common.ResultUtils;
+import com.hui.signaldeck.constant.UserConstant;
+import com.hui.signaldeck.exception.BusinessException;
+import com.hui.signaldeck.exception.ErrorCode;
+import com.hui.signaldeck.integration.fuyao.FuyaoFailure;
+import com.hui.signaldeck.model.entity.User;
+import com.hui.signaldeck.model.vo.market.MarketViews.*;
+import com.hui.signaldeck.service.MarketService;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.PreDestroy;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+
+/** 行情只读入口。各方法先由 @AuthCheck 校验登录态，再按用户限频并访问共享行情缓存。 */
+@RestController
+@RequestMapping("/market")
+@Tag(name = "A 股行情")
+public class MarketController {
+    private final MarketService market;
+    private final Cache<Long, AtomicInteger> counts = Caffeine.newBuilder()
+            .maximumSize(10000).expireAfterWrite(Duration.ofMinutes(1)).build();
+    // SynchronousQueue 不积压查询。工作线程全部繁忙时立即返回，避免排队后才拿到过时行情。
+    private final ExecutorService workers = new ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS,
+            new SynchronousQueue<>());
+
+    public MarketController(MarketService market) {
+        this.market = market;
+    }
+
+    @AuthCheck
+    @Operation(summary = "三大指数快照与最近 20 个已完成交易日的收盘价")
+    @GetMapping("/overview")
+    public BaseResponse<Quotes> overview(
+            @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user) {
+        return execute(user, market::overview);
+    }
+
+    @AuthCheck
+    @Operation(summary = "按名称或代码搜索 A 股及三大指数", description = "limit 范围 1 至 20，默认 10。")
+    @GetMapping("/search")
+    public BaseResponse<List<Instrument>> search(
+            @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user,
+            @RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "10") String limit) {
+        return execute(user, () -> {
+            if (!limit.matches("[0-9]{1,2}")) throw new BusinessException(ErrorCode.PARAMS_ERROR);
+            return market.search(q, Integer.parseInt(limit));
+        });
+    }
+
+    @AuthCheck
+    @Operation(summary = "批量行情快照", description = "以英文逗号分隔最多 20 个完整代码，例如 000001.SH,000001.SZ。")
+    @GetMapping("/quotes")
+    public BaseResponse<Quotes> quotes(
+            @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user,
+            @RequestParam(defaultValue = "") String codes) {
+        return execute(user, () -> market.quotes(codes));
+    }
+
+    @AuthCheck
+    @Operation(summary = "日、周、月 K 线", description = "日期格式 yyyy-MM-dd，周期 1d、1w、1mo。"
+            + "个股可选 forward、none、backward，指数请省略 adjust。")
+    @GetMapping("/bars")
+    public BaseResponse<History> bars(
+            @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user,
+            @RequestParam(defaultValue = "") String code,
+            @RequestParam(defaultValue = "1d") String interval,
+            @RequestParam(defaultValue = "") String from,
+            @RequestParam(defaultValue = "") String to,
+            @RequestParam(required = false) String adjust) {
+        return execute(user, () -> market.bars(code, interval, from, to, adjust));
+    }
+
+    /**
+     * 同一用户的四类查询共用一个计数器，从首次请求开始计时一分钟。
+     * 8 秒是整次行情查询的等待上限，包含缓存等待及多次上游调用。
+     * 工作线程只处理行情数据，登录校验和用户标识读取留在请求线程。
+     */
+    private <T> BaseResponse<T> execute(User user, Supplier<T> action) {
+        if (user == null || user.getId() == null) throw new BusinessException(ErrorCode.NOT_LOGIN_ERROR);
+        if (counts.get(user.getId(), id -> new AtomicInteger()).incrementAndGet() > 60)
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "查询过于频繁，请稍后重试。");
+        Future<T> task;
+        try {
+            task = workers.submit(action::get);
+        } catch (RejectedExecutionException ex) {
+            throw FuyaoFailure.unavailable();
+        }
+        try {
+            return ResultUtils.success(task.get(8, TimeUnit.SECONDS));
+        } catch (ExecutionException ex) {
+            if (ex.getCause() instanceof BusinessException business) throw business;
+            throw FuyaoFailure.unavailable();
+        } catch (InterruptedException ex) {
+            task.cancel(true);
+            Thread.currentThread().interrupt();
+            throw FuyaoFailure.unavailable();
+        } catch (TimeoutException ex) {
+            task.cancel(true);
+            throw FuyaoFailure.unavailable();
+        }
+    }
+
+    @PreDestroy
+    void close() {
+        workers.shutdownNow();
+    }
+}

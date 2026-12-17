@@ -1,3 +1,4 @@
+// 仅用于访客预览，登录后的报价和历史数据都从 /api/market 获取。
 export const stocks = [
   ['上证指数', '000001', 3382.18, 0.68],
   ['深证成指', '399001', 10584.32, -0.42],
@@ -13,12 +14,35 @@ export const stocks = [
   ['长江电力', '600900', 25.82, -0.23],
 ].map(([name, code, price, change]) => ({ name, code, price, change }))
 export const price = (n) =>
-  n.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
-export const pct = (s) => (s.change > 0 ? '+' : '') + s.change.toFixed(2) + '%'
-export const color = (s) => (s.change > 0 ? 'up' : 'down')
+  Number.isFinite(n)
+    ? n.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    : '—'
+export const pct = (s) =>
+  Number.isFinite(s.change)
+    ? (s.change > 0 ? '+' : '') + s.change.toFixed(2) + '%'
+    : '—'
+export const color = (s) =>
+  s.change > 0 ? 'up' : s.change < 0 ? 'down' : 'flat'
+
+export const candleColors = { up: '#ed303b', down: '#069454', flat: '#98a2b3' }
+
+// 量柱跟随本周期的开收价，不能用相对昨收的涨跌幅判断。
+export function volumeColor([open, close]) {
+  if (!Number.isFinite(open) || !Number.isFinite(close) || open === close)
+    return candleColors.flat
+  return close > open ? candleColors.up : candleColors.down
+}
+
+const volumeFormat = new Intl.NumberFormat('zh-CN', {
+  notation: 'compact',
+  maximumFractionDigits: 2,
+})
+export const formatVolume = (shares) =>
+  Number.isFinite(shares) ? volumeFormat.format(shares) + '股' : '—'
+
 const pad = (n) => String(n).padStart(2, '0')
 
 // Generate reproducible demo series, ending at the quoted price.
