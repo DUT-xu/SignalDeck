@@ -11,7 +11,7 @@ public interface MarketService {
     byte[] newsCover(String file, boolean featured);
     /** 上海当日是否在交易日历中，不判断盘中时段。 */
     boolean isTradingDay();
-    /** 按上证、深证、创业板的顺序返回可用快照，附最近最多 20 个已完成交易日的收盘价。 */
+    /** 按首页三组指数顺序返回可用快照，附最近最多 30 个已完成交易日的收盘价。 */
     Quotes overview();
     /** 按全类别的可用报价排名，分页后只取本页走势。 */
     SectorPage sectors(String tag, String sort, String order, int page, int size);
@@ -19,8 +19,11 @@ public interface MarketService {
     Quote sectorDetail(String tag, String code);
     /** 按名称或代码查询候选标的。相同六位代码可能对应不同交易所的个股和指数。 */
     List<Instrument> search(String q, int limit);
+    /** 旧自选批量导入复用全市场目录，避免逐个搜索。 */
+    boolean supportsWatchlist(List<String> codes);
     /** 接收英文逗号分隔的 1 至 20 个代码，去重后保持首次出现的顺序，缺失项单独返回。 */
     Quotes quotes(String codes);
+    Valuation valuation(String code);
     /** 按完整个股代码返回行业名称，空列表表示暂无归属。 */
     Map<String, List<String>> industries(String codes);
     /**

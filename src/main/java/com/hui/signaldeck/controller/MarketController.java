@@ -88,7 +88,7 @@ public class MarketController {
     }
 
     @AuthCheck
-    @Operation(summary = "三大指数快照与最近 20 个已完成交易日的收盘价")
+    @Operation(summary = "十个市场指数快照与最近 30 个已完成交易日的收盘价")
     @GetMapping("/overview")
     public BaseResponse<Quotes> overview(
             @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user) {
@@ -133,7 +133,7 @@ public class MarketController {
     }
 
     @AuthCheck
-    @Operation(summary = "按名称或代码搜索 A 股及三大指数", description = "limit 范围 1 至 20，默认 10。")
+    @Operation(summary = "按名称或代码搜索 A 股及十个市场指数", description = "limit 范围 1 至 20，默认 10。")
     @GetMapping("/search")
     public BaseResponse<List<Instrument>> search(
             @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user,
@@ -154,6 +154,15 @@ public class MarketController {
     }
 
     @AuthCheck
+    @Operation(summary = "个股最新估值，市盈率 TTM 和市净率 MRQ 可能为空")
+    @GetMapping("/valuation")
+    public BaseResponse<Valuation> valuation(
+            @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user,
+            @RequestParam(defaultValue = "") String code) {
+        return execute(user, () -> market.valuation(code));
+    }
+
+    @AuthCheck
     @Operation(summary = "批量行情快照", description = "以英文逗号分隔最多 20 个完整代码，例如 000001.SH,000001.SZ。")
     @GetMapping("/quotes")
     public BaseResponse<Quotes> quotes(
@@ -164,7 +173,7 @@ public class MarketController {
 
     @AuthCheck
     @Operation(summary = "日、周、月 K 线", description = "日期格式 yyyy-MM-dd，周期 1d、1w、1mo。"
-            + "个股可选 forward、none、backward，三大指数与行业、概念指数（.TI）请省略 adjust。")
+            + "个股可选 forward、none、backward，十个市场指数与行业、概念指数（.TI）请省略 adjust。")
     @GetMapping("/bars")
     public BaseResponse<History> bars(
             @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user,

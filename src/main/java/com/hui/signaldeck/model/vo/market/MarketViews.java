@@ -11,6 +11,7 @@ public final class MarketViews {
     public record Instrument(String thscode, String ticker, String name, String exchange, String assetType) {}
 
     public record Close(long dateMs, BigDecimal close) {}
+    public record Valuation(String thscode, BigDecimal peTtm, BigDecimal pbMrq, Long timestamp) {}
 
     /**
      * changePct 已是百分数，例如 1.74 代表上涨 1.74%。个股价格单位为元，指数为点。

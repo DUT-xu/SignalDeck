@@ -15,15 +15,25 @@ import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 
 @Slf4j
 /** 维护首版支持的指数、个股名称和交易日历，供行情及历史查询共享。 */
 final class MarketReference {
     static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
-    static final List<String> INDICES = List.of("000001.SH", "399001.SZ", "399006.SZ");
+    // 顺序对应市场概览、规模指数、特色指数。批量历史接口每次最多十只。
+    static final List<String> INDICES = List.of(
+            "000001.SH", "399001.SZ", "399006.SZ", "899050.BJ",
+            "000016.SH", "000300.SH", "000905.SH", "000852.SH",
+            "000688.SH", "399673.SZ");
     static final Map<String,String> NAMES = Map.of(
-            "000001.SH", "上证指数", "399001.SZ", "深证成指", "399006.SZ", "创业板指");
+            "000001.SH", "上证指数", "399001.SZ", "深证成指", "399006.SZ", "创业板指", "899050.BJ", "北证50",
+            "000016.SH", "上证50", "000300.SH", "沪深300", "000905.SH", "中证500", "000852.SH", "中证1000",
+            "000688.SH", "科创50", "399673.SZ", "创业板50");
     private static final Pattern CODE = Pattern.compile("[0-9]{6}\\.(SH|SZ|BJ)");
     private final FuyaoClient client;
     private final Clock clock;
@@ -39,6 +49,7 @@ final class MarketReference {
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private volatile Map<String,String> names = Map.of();
     private volatile Instant nextRefresh = Instant.MIN;
+    private CompletableFuture<Void> directoryLoad = CompletableFuture.completedFuture(null);
     private volatile Instant calendarRetry = Instant.MIN;
     private record Search(String q, int limit) {}
 
@@ -128,11 +139,11 @@ final class MarketReference {
      * 按需异步刷新，避免行情请求等待全市场分页下载。
      * 所有分页获取完毕后一次性替换只读映射，失败时继续使用上一版。
      */
-    private synchronized void refreshDirectory() {
-        if (!clock.instant().isAfter(nextRefresh)) return;
+    private synchronized CompletableFuture<Void> refreshDirectory() {
+        if (!clock.instant().isAfter(nextRefresh)) return directoryLoad;
         // 标记已有刷新任务，避免下载过程中重复提交。
         nextRefresh = Instant.MAX;
-        loader.execute(() -> {
+        directoryLoad = CompletableFuture.runAsync(() -> {
             try {
                 var next = new HashMap<String,String>();
                 int size = 1000;
@@ -154,7 +165,29 @@ final class MarketReference {
                 nextRefresh = clock.instant().plusSeconds(300);
                 log.warn("行情名称索引暂时无法更新");
             }
-        });
+        }, loader);
+        return directoryLoad;
+    }
+
+    boolean supportsWatchlist(List<String> codes) {
+        var missing = codes.stream().filter(c -> !index(c) && !names.containsKey(c)
+                && searchNames.getIfPresent(c) == null).toList();
+        if (missing.isEmpty()) return true;
+        if (missing.size() == 1) {
+            var symbol = missing.get(0);
+            return search(symbol.substring(0, 6), 20).stream().anyMatch(s -> symbol.equals(s.thscode()));
+        }
+        // 只有首次批量导入可能需要等待目录。等待期间不持有数据库事务。
+        try {
+            refreshDirectory().get(12, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw FuyaoFailure.unavailable();
+        } catch (TimeoutException | ExecutionException ex) {
+            throw FuyaoFailure.unavailable();
+        }
+        if (names.isEmpty()) throw FuyaoFailure.unavailable();
+        return names.keySet().containsAll(missing);
     }
 
     /**

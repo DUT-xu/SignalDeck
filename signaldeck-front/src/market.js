@@ -3,6 +3,13 @@ export const stocks = [
   ['上证指数', '000001', 3382.18, 0.68],
   ['深证成指', '399001', 10584.32, -0.42],
   ['创业板指', '399006', 2186.65, 1.12],
+  ['北证50', '899050', 815.33, -1.35],
+  ['上证50', '000016', 2750.72, 0.42],
+  ['沪深300', '000300', 4036.52, 0.71],
+  ['中证500', '000905', 5869.41, -0.53],
+  ['中证1000', '000852', 6238.90, 0.38],
+  ['科创50', '000688', 1042.35, 1.27],
+  ['创业板50', '399673', 1982.36, -0.89],
   ['贵州茅台', '600519', 1742.5, 0.86, '白酒'],
   ['宁德时代', '300750', 184.2, -1.35, '电池'],
   ['招商银行', '600036', 35.88, 0.56, '银行'],
@@ -62,10 +69,9 @@ export const formatTurnover = (yuan) =>
 const pad = (n) => String(n).padStart(2, '0')
 
 // Generate reproducible demo series, ending at the quoted price.
-export function series(s, period = 0) {
+export function series(s, period = 0, count = period ? 60 : 241) {
   let seed = Number(s.code) + period * 50
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const count = period ? 60 : 241
   let walk = 0
   const path = Array.from({ length: count }, () => (walk += rand() - 0.5))
   const scale = period ? 0.018 : 0.0016

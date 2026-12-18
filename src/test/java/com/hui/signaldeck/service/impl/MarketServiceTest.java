@@ -305,6 +305,33 @@ class MarketServiceTest {
         assertNull(month.volume());
     }
 
+    @Test void overviewUsesLastThirtyCompletedClosesForEachIndex() {
+        var rows = new ArrayList<Candle>();
+        LocalDate today = LocalDate.now(clock);
+        for (int i = 0; rows.size() < 36; i++) {
+            LocalDate day = today.minusDays(i);
+            if (day.getDayOfWeek().getValue() <= 5)
+                rows.add(candle(day.toString(), ONE, BigDecimal.valueOf(rows.size() + 1), ONE));
+        }
+        client.groups = INDICES.stream().map(code -> new Group(code, null, rows)).toList();
+        var result = service.overview();
+        assertEquals(10, result.items().size());
+        assertEquals("北证50", result.items().get(3).name());
+        assertEquals("a-share-index", result.items().get(3).assetType());
+        assertEquals(1, client.snapshots.get());
+        assertThrows(BusinessException.class, () -> service.industries("899050.BJ"));
+        assertThrows(BusinessException.class, () -> service.bars("899050.BJ","1d","2026-12-01","2026-12-17","forward"));
+        assertFalse(service.bars("899050.BJ","1d","2026-12-01","2026-12-17",null).bars().isEmpty());
+        for (var quote : result.items()) {
+            var closes = quote.recentCloses();
+            assertEquals(30, closes.size());
+            // 输入为倒序，今天尚未收盘，最晚一条应是昨天。
+            assertEquals(BigDecimal.valueOf(31), closes.get(0).close());
+            assertEquals(TWO, closes.get(29).close());
+        }
+        assertEquals(1, client.histories.get());
+    }
+
     @Test void currentDayExcludedFromOverviewButPresentInBars() {
         client.groups = List.of(new Group(INDEX, null, List.of(
                 candle("2026-12-16",ONE,TWO,ONE),candle("2026-12-17",TWO,TEN,ONE))));
@@ -319,7 +346,7 @@ class MarketServiceTest {
     @Test void missingSparklineDoesNotBreakOverview() {
         client.failHistory = true;
         var overview = service.overview();
-        assertEquals(3,overview.items().size());
+        assertEquals(10,overview.items().size());
         assertTrue(overview.items().get(0).recentCloses().isEmpty());
     }
 

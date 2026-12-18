@@ -51,17 +51,28 @@ p {
   margin: 0;
 }
 .brand {
+  --brand-end: #1a53dc;
+  --brand-dot: #117beb;
+  --brand-rise: linear-gradient(40deg, #153eca 5%, #215ef5 51%, #00a2ec);
   display: flex;
   align-items: center;
+  width: fit-content;
   gap: 10px;
-  font-family: 'Manrope Variable', Arial, sans-serif;
   font-size: clamp(32px, 2.5vw, 40px);
-  font-weight: 800;
-  letter-spacing: -0.055em;
-  color: #101e39;
+  min-height: 1.36em;
+  color: #0d2044;
 }
-.brand img {
+.brand .wordmark {
+  width: 5.15em;
+  height: auto;
+  margin-top: .12em;
+}
+.wordmark-dot { fill: var(--brand-dot) }
+.brand-mark {
   width: 1.12em;
+  aspect-ratio: 40 / 36;
+  background: var(--brand-rise);
+  mask: url('/mark.svg') center / contain no-repeat;
 }
 .login {
   min-height: 100svh;

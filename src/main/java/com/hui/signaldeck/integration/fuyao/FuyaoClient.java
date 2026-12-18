@@ -91,6 +91,10 @@ public class FuyaoClient {
                 "end_date", end.format(DateTimeFormatter.BASIC_ISO_DATE)), TradingDay.class).item();
     }
 
+    public Page<ValuationRow> valuation(String code) {
+        return get("/api/a-share/valuations/snapshot", Map.of("thscodes", code), ValuationRow.class);
+    }
+
     public Page<Price> snapshot(boolean index, List<String> codes) {
         // 个股快照省略代码会进入全市场分页模式，空自选列表不能发给上游。
         if (codes.isEmpty()) throw new IllegalArgumentException("empty snapshot");

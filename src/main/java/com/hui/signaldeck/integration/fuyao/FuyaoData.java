@@ -9,6 +9,7 @@ public final class FuyaoData {
 
     public record Page<T>(Long timestamp, List<T> item) {}
     public record Security(String thscode, String name, String asset_type) {}
+    public record ValuationRow(String thscode, BigDecimal pe_ttm, BigDecimal pb_mrq) {}
     public record TradingDay(String date) {}
     public record IndexMember(String thscode, String name, String type) {}
     public record StockIndices(String thscode, List<IndexMember> index_list) {}

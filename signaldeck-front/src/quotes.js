@@ -1,8 +1,16 @@
-// 旧版自选列表只存过下列六位代码。只迁移已知标的，不猜测新代码的交易所。
-export const instruments = [
-  ['000001.SH', '上证指数'],
-  ['399001.SZ', '深证成指'],
-  ['399006.SZ', '创业板指'],
+export const indexGroups = [
+  { name: '市场概览', items: [
+    ['000001.SH', '上证指数'], ['399001.SZ', '深证成指'], ['399006.SZ', '创业板指'], ['899050.BJ', '北证50'],
+  ] },
+  { name: '规模指数', items: [
+    ['000016.SH', '上证50'], ['000300.SH', '沪深300'], ['000905.SH', '中证500'], ['000852.SH', '中证1000'],
+  ] },
+  { name: '特色指数', items: [['000688.SH', '科创50'], ['399673.SZ', '创业板50']] },
+].map(({ name, items }) => ({ name, items: items.map(([code, name]) => ({ code, name })) }))
+
+export const indices = indexGroups.flatMap(group => group.items)
+export const isIndex = code => indices.some(s => s.code === code)
+const knownStocks = [
   ['600519.SH', '贵州茅台'],
   ['300750.SZ', '宁德时代'],
   ['600036.SH', '招商银行'],
@@ -14,12 +22,28 @@ export const instruments = [
   ['600900.SH', '长江电力'],
 ].map(([code, name]) => ({ code, name }))
 
-export const indices = instruments.slice(0, 3)
-export const isIndex = (code) => indices.some((s) => s.code === code)
+export const instruments = [...indices, ...knownStocks]
+// 旧版六位代码只按当时的目录迁移，不能把 000300 等同号个股自动认作新增指数。
+const legacyInstruments = [...indices.slice(0, 3), ...knownStocks]
+
+// 仅用于自选股支持的 A 股。前缀与交易所要同时匹配，避免混淆同号指数和个股。
+const listingBoards = [
+  { pattern: /^60[0135]\d{3}\.SH$/, label: '沪', name: '沪市主板' },
+  { pattern: /^00[0-3]\d{3}\.SZ$/, label: '深', name: '深市主板' },
+  { pattern: /^30[01]\d{3}\.SZ$/, label: '创', name: '创业板' },
+  { pattern: /^688\d{3}\.SH$/, label: '科', name: '科创板' },
+  { pattern: /^\d{6}\.BJ$/, label: '北', name: '北交所' },
+]
+
+export function listingBoard(code) {
+  if (!code || isIndex(code)) return
+  return listingBoards.find(board => board.pattern.test(code))
+}
+
 export function normalizeCodes(codes) {
   const full = codes.map(
     (code) =>
-      instruments.find((s) => s.code.slice(0, 6) === code)?.code ?? code,
+      legacyInstruments.find((s) => s.code.slice(0, 6) === code)?.code ?? code,
   )
   return [
     ...new Set(
@@ -50,13 +74,33 @@ export const timestamp = (ms) =>
   Number.isFinite(ms) ? snapshotFormat.format(ms) : ''
 
 export function barQuery(code, period, adjust, now = Date.now()) {
-  const days = [0, 90, 420, 1790][period]
+  // 个股需要额外历史来预热 MA60、MACD 等指标。指数与板块仍使用原来的查询范围。
+  const index = isIndex(code) || code.endsWith('.TI')
+  const days = (index ? [0, 90, 420, 1790] : [0, 300, 1260, 3600])[period]
   return {
     code,
     interval: ['', '1d', '1w', '1mo'][period],
     from: dayFormat.format(now - days * 86400000),
     to: dayFormat.format(now),
-    ...(!isIndex(code) && !code.endsWith('.TI') ? { adjust } : {}),
+    ...(!index ? { adjust } : {}),
+  }
+}
+
+export function amplitude({ high, low, prevPrice }) {
+  if (![high, low, prevPrice].every(Number.isFinite) || low <= 0 || high < low || prevPrice <= 0) return null
+  return (high - low) / prevPrice * 100
+}
+
+// 加入价和最新价都取未复权快照。自然日按上海日期相减，不受用户所在时区影响。
+export function followStats(follow, current, now = Date.now()) {
+  const date = follow.followTime?.slice(0, 10)
+  const elapsed = (Date.parse(dayFormat.format(now)) - Date.parse(date)) / 86400000
+  const base = follow.followPrice
+  return {
+    date,
+    days: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null,
+    change: Number.isFinite(base) && base > 0 && Number.isFinite(current) && current > 0
+      ? (current - base) / base * 100 : null,
   }
 }
 
@@ -96,12 +140,12 @@ export function points(prices) {
     .join(' ')
 }
 
-// 与指数概览口径一致，近 20 日只取已完成且有收盘价的交易日。
-export function dailyTrend(rows) {
+// 按已收盘且有价格的交易日计数，排除盘中尚未完成的日线。
+export function dailyTrend(rows, days = 20) {
   return points(
     rows
       .filter((r) => !r.partial && Number.isFinite(r.candle[1]))
-      .slice(-20)
+      .slice(-days)
       .map((r) => r.candle[1]),
   )
 }

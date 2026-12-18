@@ -33,6 +33,9 @@ public class MarketServiceImpl implements MarketService {
     private record Snapshot(Price price, Long timestamp, Instant fetchedAt) {}
     private final Cache<String, Snapshot> snapshots = Caffeine.newBuilder().maximumSize(10000)
             .expireAfterWrite(Duration.ofMinutes(5)).build();
+    // 估值独立加载，权限不足或某一指标缺失时，行情快照和 K 线仍可用。
+    private final Cache<String, Valuation> valuations = Caffeine.newBuilder().maximumSize(10000)
+            .expireAfterWrite(Duration.ofMinutes(5)).build();
 
     @Autowired
     public MarketServiceImpl(FuyaoClient client, @Value("${fuyao.snapshot-ttl-seconds:15}") int ttl) {
@@ -75,6 +78,11 @@ public class MarketServiceImpl implements MarketService {
     }
 
     @Override
+    public boolean supportsWatchlist(List<String> codes) {
+        return reference.supportsWatchlist(codes);
+    }
+
+    @Override
     public History bars(String code, String interval, String from, String to, String adjust) {
         return history.bars(code, interval, from, to, adjust);
     }
@@ -105,6 +113,18 @@ public class MarketServiceImpl implements MarketService {
     @Override
     public Quote sectorDetail(String tag, String code) {
         return sectors.detail(tag, code);
+    }
+
+    @Override
+    public Valuation valuation(String raw) {
+        String symbol = code(raw);
+        if (index(symbol)) throw invalid();
+        return valuations.get(symbol, key -> {
+            var page = client.valuation(key);
+            return page.item().stream().filter(row -> key.equals(row.thscode())).findFirst()
+                    .map(row -> new Valuation(key, row.pe_ttm(), row.pb_mrq(), page.timestamp()))
+                    .orElseGet(() -> new Valuation(key, null, null, null));
+        });
     }
 
     @Override
@@ -145,7 +165,7 @@ public class MarketServiceImpl implements MarketService {
         Map<String, List<Close>> lines = Map.of();
         if (overview && !available.isEmpty()) {
             try {
-                lines = history.sparklines(INDICES);
+                lines = history.sparklines(INDICES, 30);
             } catch (FuyaoFailure ignored) {
                 // 历史收盘价只用于概览小图，获取失败仍可展示指数快照。
             }

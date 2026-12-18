@@ -1,12 +1,14 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { marketApi } from './api'
+import { useWatchlist } from './useWatchlist'
 import { createMarketPolling } from './marketPolling'
 import { series, stocks } from './market'
 import { matchesSectorQuery, previewSectors, sectorPage } from './sectors'
 import {
   instruments,
-  indices,
+  indexGroups,
   isIndex,
+  listingBoard,
   normalizeCodes,
   barQuery,
   candles,
@@ -15,6 +17,7 @@ import {
 } from './quotes'
 
 const HISTORY_TTL = 5 * 60 * 1000
+const OVERVIEW_DAYS = 30
 
 function stored(key, fallback) {
   try {
@@ -29,17 +32,23 @@ export function useMarket(user, expire) {
   const storageKey = 'sd.watch.' + (user?.id ?? 'guest')
   const catalog = preview ? stocks : instruments
   const initial = stored(storageKey, null)
-  const saved = Array.isArray(initial)
-    ? initial
-    : catalog.slice(3, 8).map((s) => s.code)
-  const watched = ref(preview ? saved : normalizeCodes(saved))
+  const watchlist = useWatchlist(user, storageKey, Array.isArray(initial) ? initial : null,
+    stocks.filter(s => s.industry !== '指数').slice(0, 5).map(s => s.code), expire)
+  const { watched, syncWatch } = watchlist
   const names = reactive({
     ...Object.fromEntries(catalog.map((s) => [s.code, s.name])),
     ...stored(storageKey + '.names', {}),
   })
   // 导航与临时弹窗独立，两个页面分别保留最近查看的标的。
   const tab = ref('行情')
-  const indexCode = ref(catalog[0].code)
+  // 分组只切换已加载的概览数据，每组各自记住选中的指数。
+  const groups = indexGroups.map(group => ({
+    name: group.name,
+    codes: group.items.map(s => preview ? s.code.slice(0, 6) : s.code),
+  }))
+  const activeGroup = ref(0)
+  const selections = ref(groups.map(group => group.codes[0]))
+  const indexCode = computed(() => selections.value[activeGroup.value])
   const watchCode = ref()
   const period = ref(1)
   const adjust = ref('forward')
@@ -49,6 +58,7 @@ export function useMarket(user, expire) {
   const heatmap = ref(false)
   const results = ref([])
   const rows = ref([])
+  const valuation = ref(null)
   const panel = ref(''),
     query = ref('')
   const snapshots = ref({}),
@@ -84,41 +94,57 @@ export function useMarket(user, expire) {
       if (item.name) names[item.thscode] = item.name
       records[item.thscode] = {
         price: item.lastPrice,
+        prevPrice: item.prevPrice,
+        open: item.open,
+        high: item.high,
+        low: item.low,
+        volume: item.volume,
+        turnover: item.turnover,
         delta: item.change,
         change: item.changePct,
         time: item.snapshotTime,
         stale: item.stale,
-        points: points((item.recentCloses || []).slice(-20).map((row) => row.close)),
+        closes: (item.recentCloses ?? []).map(row => row.close).filter(Number.isFinite),
       }
     }
     return records
   }
 
-  function instrument(code) {
+  // 同一指数在市场概览展示 30 日，加入自选后按列表的 20 日口径重新绘制。
+  function instrument(code, days = 20) {
     if (preview) {
       const stock = stocks.find((s) => s.code === code)
       if (!stock) return
+      const daily = series(stock, 1, stock.industry === '指数' ? 60 : 140)
+      const { candle: [open, , low, high], volume } = daily.at(-1)
+      const prevPrice = stock.price / (1 + stock.change / 100)
       return {
         ...stock,
-        delta: stock.price - stock.price / (1 + stock.change / 100),
-        points: dailyTrend(series(stock, 1)),
+        open, high, low, volume, prevPrice, turnover: volume * stock.price,
+        board: listingBoard(normalizeCodes([code])[0]),
+        delta: stock.price - prevPrice,
+        points: dailyTrend(daily, days),
+        trendDays: days,
       }
     }
     const source = isIndex(code) ? 'overview' : 'quotes'
     const data = (isIndex(code) ? snapshots : quotes).value[code]
+    const closes = data?.closes.slice(-days)
     return {
       code,
       name: names[code] || code,
+      board: listingBoard(code),
       industry: isIndex(code) ? '指数' : industries.value[code]?.join('、'),
       ...data,
-      points: data?.points || trends.get(code)?.points,
+      points: closes?.length >= 2 ? points(closes) : trends.get(code)?.points,
+      trendDays: closes?.length >= 2 ? closes.length : days,
       stale: data?.stale || Boolean(data && status[source] === 'error'),
     }
   }
   const overview = computed(() =>
-    (preview ? stocks.slice(0, 3) : indices).map((s) => instrument(s.code)),
+    groups[activeGroup.value].codes.map(code => instrument(code, OVERVIEW_DAYS)),
   )
-  const list = computed(() => watched.value.map(instrument).filter(Boolean))
+  const list = computed(() => watched.value.map(code => instrument(code)).filter(Boolean))
   const selectedCode = computed(() =>
     tab.value === '资讯' ? undefined : tab.value === '行情'
       ? indexCode.value
@@ -138,18 +164,35 @@ export function useMarket(user, expire) {
   const stockCodes = computed(() => {
     if (tab.value !== '自选股') return ''
     const codes = new Set([...watched.value, selectedCode.value])
-    return [...codes].filter((c) => c && !isIndex(c)).join(',')
+    // 请求只依赖代码集合，拖动排序无需重拉报价和行业信息。
+    return [...codes].filter((c) => c && !isIndex(c)).sort().join(',')
   })
   const chartRows = computed(() =>
-    preview && selected.value ? series(selected.value, period.value) : rows.value,
+    preview && selected.value ? series(selected.value, period.value,
+      period.value && selected.value.industry !== '指数' ? 140 : undefined) : rows.value,
   )
 
-  // 快照不带个股历史。选中股票的前复权日线直接复用主图，其他股票分两路补齐。
+  // 大列表只在行靠近可视区时加载小图，避免首次打开就请求 100 次历史行情。
+  const visibleCodes = reactive(new Set())
+  const observer = preview ? null : new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const code = entry.target.dataset.code
+      if (entry.isIntersecting && entry.target.isConnected) visibleCodes.add(code)
+      else visibleCodes.delete(code)
+    }
+  })
+  const vTrendRow = {
+    mounted(el) { observer?.observe(el) },
+    unmounted(el) {
+      observer?.unobserve(el)
+      visibleCodes.delete(el.dataset.code)
+    },
+  }
   const trendCodes = computed(() => {
     if (tab.value !== '自选股') return ''
     const shared = period.value === 1 && adjust.value === 'forward'
     return watched.value
-      .filter((code) => !isIndex(code) && !(shared && code === selectedCode.value))
+      .filter((code) => visibleCodes.has(code) && !isIndex(code) && !(shared && code === selectedCode.value))
       .join(',')
   })
   function rememberTrend({ code, to }, bars, stale) {
@@ -162,11 +205,14 @@ export function useMarket(user, expire) {
       time: Date.now(),
     })
   }
+  const trendRequests = []
+  let trendTimer
   async function loadTrends() {
+    clearTimeout(trendTimer)
     controllers.get('trends')?.abort()
     controllers.delete('trends')
     const queue = trendCodes.value.split(',').filter((code) =>
-      code && !quotes.value[code]?.points &&
+      code && !(quotes.value[code]?.closes.length >= 2) &&
       Date.now() - (trends.get(code)?.time ?? 0) >= HISTORY_TTL,
     )
     if (!queue.length) return
@@ -174,6 +220,15 @@ export function useMarket(user, expire) {
     controllers.set('trends', controller)
     async function worker() {
       while (queue.length && !controller.signal.aborted) {
+        // 每分钟至多 30 次小图请求，为主图、快照和用户操作留出额度。
+        const now = Date.now()
+        while (trendRequests.length && trendRequests[0] <= now - 60000) trendRequests.shift()
+        if (trendRequests.length >= 30) {
+          clearTimeout(trendTimer)
+          trendTimer = setTimeout(loadTrends, trendRequests[0] + 60000 - now)
+          return
+        }
+        trendRequests.push(now)
         const code = queue.shift()
         const params = barQuery(code, 1, 'forward')
         try {
@@ -234,7 +289,7 @@ export function useMarket(user, expire) {
 
   // 仅查询自选列表里的个股，不随当前选中项或 30 秒报价轮询重复加载。
   const industryCodes = computed(() => tab.value === '自选股'
-    ? watched.value.filter((code) => !isIndex(code)).join(',')
+    ? watched.value.filter((code) => !isIndex(code)).sort().join(',')
     : '')
   function loadIndustries() {
     const codes = industryCodes.value
@@ -264,6 +319,15 @@ export function useMarket(user, expire) {
       quiet,
     )
   }
+  // 只请求当前查看的个股估值，切换股票时取消旧请求，不阻塞快照和主图。
+  function loadValuation() {
+    const code = selectedCode.value
+    if (!code || isIndex(code)) return
+    return load('valuation', { code }, (data) => {
+      if (data.thscode === code) valuation.value = data
+    })
+  }
+
   function loadHistory(quiet = false) {
     if (!selectedCode.value) {
       controllers.get('bars')?.abort()
@@ -303,25 +367,17 @@ export function useMarket(user, expire) {
     )
   }
 
-  function toggle(s) {
-    const i = watched.value.indexOf(s.code)
-    if (i < 0) {
-      if (!preview && watched.value.length >= 20) return
-      watched.value.push(s.code)
-    } else {
-      watched.value.splice(i, 1)
-      trends.delete(s.code)
-      if (watchCode.value === s.code) watchCode.value = undefined
+  watch(() => [...watched.value], (codes, previous) => {
+    // 首次进入时默认显示第一只。排序或置顶后仍保留原来的主图。
+    if (tab.value === '自选股' && !watchCode.value && previous.length && codes.includes(previous[0])) {
+      watchCode.value = previous[0]
     }
-    localStorage.setItem(storageKey, JSON.stringify(watched.value))
-    if (!preview)
-      localStorage.setItem(
-        storageKey + '.names',
-        JSON.stringify(
-          Object.fromEntries(watched.value.map((c) => [c, names[c]])),
-        ),
-      )
-  }
+    for (const code of previous) {
+      if (codes.includes(code)) continue
+      trends.delete(code)
+      if (watchCode.value === code) watchCode.value = undefined
+    }
+  })
   function switchTab(name) {
     tab.value = name
     query.value = ''
@@ -329,8 +385,10 @@ export function useMarket(user, expire) {
   }
   function select(s, target) {
     // 从自选列表点选已收藏的指数时留在当前页，搜索则按标的类型跳转。
-    if (target !== '自选股' && overview.value.some((index) => index.code === s.code)) {
-      indexCode.value = s.code
+    const group = groups.findIndex(item => item.codes.includes(s.code))
+    if (target !== '自选股' && group >= 0) {
+      selections.value[group] = s.code
+      activeGroup.value = group
       switchTab('行情')
     } else {
       watchCode.value = s.code
@@ -342,10 +400,12 @@ export function useMarket(user, expire) {
   // 盘中报价按 30 秒轮询；K 线与服务端 5 分钟缓存同步，手动刷新不受交易时段限制。
   function refresh(manual = true) {
     if (preview || document.hidden) return
+    if (manual && tab.value === '自选股') syncWatch()
     if (!controllers.has('overview')) loadOverview(true)
     if (!controllers.has('sectors')) loadSectors()
     if (!controllers.has('quotes')) loadQuotes(true)
     if (manual && !controllers.has('industries')) loadIndustries()
+    if ((manual || Date.now() - lastHistory >= HISTORY_TTL) && !controllers.has('valuation')) loadValuation()
     if (
       !controllers.has('bars') &&
       (manual || Date.now() - lastHistory >= HISTORY_TTL)
@@ -365,13 +425,19 @@ export function useMarket(user, expire) {
     )
     function resume() {
       if (document.hidden || tab.value === '资讯') polling.pause()
-      else polling.schedule(true)
+      else {
+        syncWatch()
+        polling.schedule(true)
+      }
     }
     watch(tab, (next, previous) => {
       if (next === '资讯') polling.pause()
-      else if (previous === '资讯' && !document.hidden) {
-        loadOverview(true)
-        polling.schedule()
+      else if (!document.hidden) {
+        if (next === '自选股') syncWatch()
+        if (previous === '资讯') {
+          loadOverview(true)
+          polling.schedule()
+        }
       }
     })
     watch([panel, query], ([active, text], _, cleanup) => {
@@ -395,7 +461,18 @@ export function useMarket(user, expire) {
     })
     watch(stockCodes, () => loadQuotes(), { immediate: true })
     watch(industryCodes, loadIndustries)
-    watch(trendCodes, () => loadTrends())
+    watch(selectedCode, (code, _, cleanup) => {
+      controllers.get('valuation')?.abort()
+      valuation.value = null
+      if (!code || isIndex(code)) return
+      const delay = setTimeout(loadValuation, 300)
+      cleanup(() => clearTimeout(delay))
+    })
+    watch(trendCodes, (codes) => {
+      clearTimeout(trendTimer)
+      if (!codes) loadTrends()
+      else trendTimer = setTimeout(loadTrends, 140)
+    })
     watch(
       [selectedCode, period, adjust],
       () => {
@@ -406,7 +483,7 @@ export function useMarket(user, expire) {
     )
     let mounted = true
     onMounted(() => {
-      // 优先加载三大指数与主图，避免冷启动时同时争用上游的两个请求名额。
+      // 优先加载指数概览与主图，避免冷启动时同时争用上游的两个请求名额。
       loadOverview().then(() => {
         if (mounted && !controllers.has('sectors') && !sectors.value) loadSectors()
       })
@@ -415,6 +492,8 @@ export function useMarket(user, expire) {
     })
     onUnmounted(() => {
       mounted = false
+      observer.disconnect()
+      clearTimeout(trendTimer)
       polling.pause()
       document.removeEventListener('visibilitychange', resume)
       controllers.forEach((c) => c.abort())
@@ -428,8 +507,10 @@ export function useMarket(user, expire) {
     loadSectors,
     tab,
     switchTab,
-    watched,
+    ...watchlist,
+    vTrendRow,
     selected,
+    valuation,
     period,
     adjust,
     panel,
@@ -438,9 +519,10 @@ export function useMarket(user, expire) {
     list,
     matches,
     overview,
+    groups,
+    activeGroup,
     chartRows,
     chartStale,
-    toggle,
     select,
     refresh,
     loadHistory,

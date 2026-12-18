@@ -48,19 +48,19 @@ final class MarketHistory {
         return day.atStartOfDay(SHANGHAI).toInstant().toEpochMilli();
     }
 
-    // 概览小图与截至今天的短期指数图共用三大指数近 90 个自然日的日线，避免首屏重复查历史。
+    // 概览小图与截至今天的短期指数图共用十个市场指数近 90 个自然日的日线，避免首屏重复查历史。
     private Map<String,List<Candle>> recent(List<String> codes) {
         LocalDate today = LocalDate.now(clock);
         return read(new Range(codes, "1d", null, today.minusDays(90), today));
     }
 
-    Map<String,List<Close>> sparklines(List<String> codes) {
+    Map<String,List<Close>> sparklines(List<String> codes, int tradingDays) {
         var result = new HashMap<String,List<Close>>();
         for (var entry : recent(codes).entrySet()) {
             var points = entry.getValue().stream()
                     .filter(c -> c.close_price() != null && !unfinishedDay(date(c)))
                     .map(c -> new Close(c.date_ms(), c.close_price())).toList();
-            result.put(entry.getKey(), points.subList(Math.max(0, points.size() - 20), points.size()));
+            result.put(entry.getKey(), points.subList(Math.max(0, points.size() - tradingDays), points.size()));
         }
         return result;
     }
@@ -73,7 +73,7 @@ final class MarketHistory {
         boolean current = range.to().equals(LocalDate.now(clock));
         return (current ? live : past).get(range, r -> {
             long end = Math.min(clock.millis(), midnight(r.to().plusDays(1)) - 1);
-            // 板块和三大指数都走指数历史接口，未复权。
+            // 板块和十个市场指数都走指数历史接口，未复权。
             String first = r.codes().get(0);
             var groups = client.history(index(first) || first.endsWith(".TI"), r.codes(), r.interval(),
                     midnight(r.from()), end, r.adjust());
@@ -119,7 +119,7 @@ final class MarketHistory {
         LocalDate queryStart = isIndex ? periodStart(start, interval) : start;
         if (isIndex && queryStart.isBefore(earliest)) queryStart = earliest;
         if (sector && !reference.knownSector(symbol)) throw invalid();
-        // 三大指数的共享查询不含板块，短区间的板块 K 线也要按自身代码取数。
+        // 十个市场指数的共享查询不含板块，短区间的板块 K 线也要按自身代码取数。
         boolean useRecent = index(symbol) && end.equals(today) && !queryStart.isBefore(today.minusDays(90));
         var rawData = useRecent ? recent(INDICES) : read(new Range(List.of(symbol), isIndex ? "1d" : interval,
                 adjust, queryStart, end));

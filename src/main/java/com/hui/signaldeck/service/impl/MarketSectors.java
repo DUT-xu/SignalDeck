@@ -130,7 +130,7 @@ final class MarketSectors {
         if (rows.isEmpty()) return Map.of();
         try {
             // 历史接口一次最多 10 个代码。固定代码顺序，使同一组板块反向排序仍能命中缓存。
-            return history.sparklines(rows.stream().map(r -> r.price().thscode()).sorted().toList());
+            return history.sparklines(rows.stream().map(r -> r.price().thscode()).sorted().toList(), 20);
         } catch (FuyaoFailure ignored) {
             return Map.of();
         }

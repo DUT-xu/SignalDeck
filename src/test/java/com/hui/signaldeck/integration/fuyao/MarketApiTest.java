@@ -142,6 +142,11 @@ class MarketApiTest {
                     {"thscode":"399001.SZ","last_price":11000},
                     {"thscode":"000001.SH","last_price":3100,"price_change_ratio_pct":1.74}
                     """;
+        } else if (uri.startsWith("/api/a-share/valuations/snapshot?thscodes=")) {
+            rows = """
+                    {"thscode":"600519.SH","pe_ttm":20,"pb_mrq":2},
+                    {"thscode":"000001.SZ","pe_ttm":-7.25,"pb_mrq":null}
+                    """;
         } else if (uri.startsWith("/api/a-share/prices/snapshot?")) {
             rows = """
                     {"thscode":"000001.SZ","last_price":12.34,"turnover":123456789.123456789}
@@ -250,8 +255,34 @@ class MarketApiTest {
         assertTrue(calls.get(beforeIndustries).contains("type=industry"));
         assertTrue(calls.get(beforeIndustries).contains("thscode=000001.SZ,600519.SH"));
         checkNews(mvc, session);
+        checkWatchlist(mvc, session);
+        mvc.perform(get("/market/valuation?code=000001.SZ")).andExpect(jsonPath("$.code").value(40100));
+        int before = calls.size();
+        mvc.perform(get("/market/valuation?code=000001.SH").session(session)).andExpect(jsonPath("$.code").value(40000));
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(get("/market/valuation?code=000001.SZ").session(session))
+                    .andExpect(jsonPath("$.data.peTtm").value(-7.25)).andExpect(jsonPath("$.data.pbMrq").isEmpty());
+        }
+        assertEquals(before + 1, calls.size());
         mvc.perform(post("/user/logout").session(session)).andExpect(jsonPath("$.code").value(0));
         mvc.perform(get("/market/overview").session(session)).andExpect(jsonPath("$.code").value(40100));
+    }
+
+    private void checkWatchlist(MockMvc mvc, MockHttpSession session) throws Exception {
+        mvc.perform(get("/watchlist")).andExpect(jsonPath("$.code").value(40100));
+        mvc.perform(post("/watchlist/add").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(jsonPath("$.code").value(40100));
+        var result = mvc.perform(get("/watchlist").session(session))
+                .andExpect(jsonPath("$.data.initialized").value(false)).andReturn();
+        var root = new tools.jackson.databind.json.JsonMapper().readTree(result.getResponse().getContentAsByteArray());
+        var version = root.path("data").path("version").asString();
+        String payload = "{\"version\":\"" + version + "\",\"thscode\":\"000001.SZ\"}";
+        mvc.perform(post("/watchlist/add").session(session).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(jsonPath("$.code").value(0)).andExpect(jsonPath("$.data.items[0].followPrice").value(12.34))
+                .andExpect(jsonPath("$.data.items[0].assetType").value("a-share"));
+        mvc.perform(post("/watchlist/remove").session(session).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(jsonPath("$.code").value(40900));
+        mvc.perform(get("/watchlist").session(session)).andExpect(jsonPath("$.data.items.length()").value(1));
     }
 
     private void checkNews(MockMvc mvc, MockHttpSession session) throws Exception {

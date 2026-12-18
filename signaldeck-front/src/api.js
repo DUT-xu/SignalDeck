@@ -38,20 +38,29 @@ export async function userApi(path, body) {
   return result.data
 }
 
-// 行情接口使用与登录相同的 Session，只向页面暴露可操作的提示。
+const MARKET_BATCH_SIZE = 20
+
+// 自选数量与单次请求上限独立。分批依次查询，避免占满后端工作线程。
 export async function marketApi(path, params, signal) {
-  // 自选满 20 只后仍可查看列表外的股票，每次请求最多传 20 个代码。
-  if (path === 'quotes') {
+  if (path === 'quotes' || path === 'industries') {
     const codes = params.codes.split(',')
-    if (codes.length > 20) {
-      const parts = await Promise.all(
-        [codes.slice(0, 20), codes.slice(20)].map((batch) =>
-          marketApi(path, { codes: batch.join(',') }, signal),
-        ),
-      )
-      return { items: parts.flatMap((part) => part.items) }
+    if (codes.length > MARKET_BATCH_SIZE) {
+      const parts = []
+      for (let i = 0; i < codes.length; i += MARKET_BATCH_SIZE) {
+        signal.throwIfAborted()
+        const batch = codes.slice(i, i + MARKET_BATCH_SIZE).join(',')
+        parts.push(await requestMarket(path, { ...params, codes: batch }, signal))
+      }
+      return path === 'industries'
+        ? Object.assign({}, ...parts)
+        : { items: parts.flatMap((part) => part.items) }
     }
   }
+  return requestMarket(path, params, signal)
+}
+
+// 行情接口使用与登录相同的 Session，只向页面暴露可操作的提示。
+async function requestMarket(path, params, signal) {
   const url = '/api/market/' + path + '?' + new URLSearchParams(params)
   const res = await fetch(url, {
     credentials: 'include',
