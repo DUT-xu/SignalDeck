@@ -1,6 +1,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { marketApi } from './api'
+import { createMarketPolling } from './marketPolling'
 import { series, stocks } from './market'
+import { matchesSectorQuery, previewSectors, sectorPage } from './sectors'
 import {
   instruments,
   indices,
@@ -41,25 +43,29 @@ export function useMarket(user, expire) {
   const watchCode = ref()
   const period = ref(1)
   const adjust = ref('forward')
-  const status = reactive({ overview: '', quotes: '', bars: '', search: '' })
+  const status = reactive({ overview: '', quotes: '', bars: '', search: '', sectors: '' })
+  const sectorQuery = ref({ tag: 'industry', sort: 'changePct', order: 'desc', page: 1, size: 6 })
+  const sectors = ref(null)
+  const heatmap = ref(false)
   const results = ref([])
   const rows = ref([])
   const panel = ref(''),
     query = ref('')
   const snapshots = ref({}),
     quotes = ref({})
+  const industries = ref({})
   const chartStale = ref(false)
   const controllers = new Map()
   const trends = reactive(new Map())
 
   // 各区域独立取消过时请求，避免切换标的、周期或搜索词后旧响应覆盖新结果。
-  async function load(path, params, apply, quiet = false) {
+  async function load(path, params, apply, quiet = false, endpoint = path) {
     controllers.get(path)?.abort()
     const controller = new AbortController()
     controllers.set(path, controller)
     if (!quiet) status[path] = 'loading'
     try {
-      const data = await marketApi(path, params, controller.signal)
+      const data = await marketApi(endpoint, params, controller.signal)
       if (controller.signal.aborted) return
       apply(data)
       status[path] = ''
@@ -103,6 +109,7 @@ export function useMarket(user, expire) {
     return {
       code,
       name: names[code] || code,
+      industry: isIndex(code) ? '指数' : industries.value[code]?.join('、'),
       ...data,
       points: data?.points || trends.get(code)?.points,
       stale: data?.stale || Boolean(data && status[source] === 'error'),
@@ -113,7 +120,7 @@ export function useMarket(user, expire) {
   )
   const list = computed(() => watched.value.map(instrument).filter(Boolean))
   const selectedCode = computed(() =>
-    tab.value === '行情'
+    tab.value === '资讯' ? undefined : tab.value === '行情'
       ? indexCode.value
       : watchCode.value ?? list.value[0]?.code,
   )
@@ -129,7 +136,7 @@ export function useMarket(user, expire) {
     return results.value
   })
   const stockCodes = computed(() => {
-    if (tab.value === '行情') return ''
+    if (tab.value !== '自选股') return ''
     const codes = new Set([...watched.value, selectedCode.value])
     return [...codes].filter((c) => c && !isIndex(c)).join(',')
   })
@@ -145,9 +152,15 @@ export function useMarket(user, expire) {
       .filter((code) => !isIndex(code) && !(shared && code === selectedCode.value))
       .join(',')
   })
-  function rememberTrend(code, bars) {
+  function rememberTrend({ code, to }, bars, stale) {
     if (!watched.value.includes(code)) return
-    trends.set(code, { points: dailyTrend(bars), time: Date.now() })
+    // 小图已取回完整前复权日线，切换股票时可直接绘制，不重复请求。
+    trends.set(code, {
+      points: dailyTrend(bars),
+      bars: stale ? null : bars,
+      to,
+      time: Date.now(),
+    })
   }
   async function loadTrends() {
     controllers.get('trends')?.abort()
@@ -165,7 +178,8 @@ export function useMarket(user, expire) {
         const params = barQuery(code, 1, 'forward')
         try {
           const data = await marketApi('bars', params, controller.signal)
-          if (!controller.signal.aborted) rememberTrend(code, candles(data, params))
+          if (!controller.signal.aborted)
+            rememberTrend(params, candles(data, params), data.stale)
         } catch (error) {
           if (controller.signal.aborted) return
           if (error.message === 'expired') {
@@ -191,6 +205,48 @@ export function useMarket(user, expire) {
       quiet,
     )
   }
+  function loadSectors() {
+    if (tab.value !== '行情') return
+    // 两种视图共用取消信号，保留列表的排序与页码，热力图仅请求分类。
+    const params = heatmap.value ? { tag: sectorQuery.value.tag } : sectorQuery.value
+    if (preview) {
+      sectors.value = previewSectors(params)
+      return
+    }
+    return load('sectors', params, (data) => {
+      const result = sectorPage(data, params)
+      // 可用报价数减少时，原来的末页可能已不存在。
+      if (params.page) {
+        const last = Math.max(1, Math.ceil(result.total / params.size))
+        if (params.page > last) {
+          sectorQuery.value = { ...params, page: last }
+          return
+        }
+      }
+      sectors.value = result
+    }, matchesSectorQuery(sectors.value, params), heatmap.value ? 'sectors/heatmap' : 'sectors')
+  }
+  watch([tab, sectorQuery, heatmap], ([active]) => {
+    controllers.get('sectors')?.abort()
+    if (active !== '行情') return
+    loadSectors()
+  })
+
+  // 仅查询自选列表里的个股，不随当前选中项或 30 秒报价轮询重复加载。
+  const industryCodes = computed(() => tab.value === '自选股'
+    ? watched.value.filter((code) => !isIndex(code)).join(',')
+    : '')
+  function loadIndustries() {
+    const codes = industryCodes.value
+    if (!codes) {
+      controllers.get('industries')?.abort()
+      return
+    }
+    return load('industries', { codes }, (data) => {
+      industries.value = data
+    }, true)
+  }
+
   function loadQuotes(quiet = false) {
     if (!stockCodes.value) {
       controllers.get('quotes')?.abort()
@@ -218,8 +274,21 @@ export function useMarket(user, expire) {
     }
     const params = barQuery(selectedCode.value, period.value, adjust.value)
     if (!quiet) {
-      rows.value = []
       chartStale.value = false
+      const cached = trends.get(params.code)
+      if (
+        params.interval === '1d' && params.adjust === 'forward' &&
+        cached?.bars?.length && cached.to === params.to &&
+        Date.now() - cached.time < HISTORY_TTL
+      ) {
+        // 即使命中缓存也要取消上一个请求，防止晚到的响应覆盖当前标的。
+        controllers.get('bars')?.abort()
+        rows.value = cached.bars
+        status.bars = ''
+        lastHistory = cached.time
+        return
+      }
+      rows.value = []
     }
     return load(
       'bars',
@@ -227,7 +296,7 @@ export function useMarket(user, expire) {
       (data) => {
         rows.value = candles(data, params)
         if (params.interval === '1d' && params.adjust === 'forward')
-          rememberTrend(params.code, rows.value)
+          rememberTrend(params, rows.value, data.stale)
         chartStale.value = !!data.stale
       },
       quiet,
@@ -269,13 +338,14 @@ export function useMarket(user, expire) {
     }
   }
 
-  let timer,
-    lastHistory = 0
-  // 报价按 30 秒轮询；K 线与服务端 5 分钟缓存同步，切换标的或手动刷新时立即查询。
+  let lastHistory = 0
+  // 盘中报价按 30 秒轮询；K 线与服务端 5 分钟缓存同步，手动刷新不受交易时段限制。
   function refresh(manual = true) {
     if (preview || document.hidden) return
     if (!controllers.has('overview')) loadOverview(true)
+    if (!controllers.has('sectors')) loadSectors()
     if (!controllers.has('quotes')) loadQuotes(true)
+    if (manual && !controllers.has('industries')) loadIndustries()
     if (
       !controllers.has('bars') &&
       (manual || Date.now() - lastHistory >= HISTORY_TTL)
@@ -285,15 +355,25 @@ export function useMarket(user, expire) {
     }
     if (!controllers.has('trends')) loadTrends()
   }
-  function schedule() {
-    clearInterval(timer)
-    if (!document.hidden) timer = setInterval(() => refresh(false), 30000)
-  }
-  function resume() {
-    schedule()
-    if (!document.hidden) refresh(false)
-  }
-  if (!preview) {
+  if (preview) {
+    loadSectors()
+  } else {
+    const polling = createMarketPolling(
+      (signal) => marketApi('trading-day', {}, signal),
+      () => refresh(false),
+      expire,
+    )
+    function resume() {
+      if (document.hidden || tab.value === '资讯') polling.pause()
+      else polling.schedule(true)
+    }
+    watch(tab, (next, previous) => {
+      if (next === '资讯') polling.pause()
+      else if (previous === '资讯' && !document.hidden) {
+        loadOverview(true)
+        polling.schedule()
+      }
+    })
     watch([panel, query], ([active, text], _, cleanup) => {
       results.value = []
       status.search = ''
@@ -314,6 +394,7 @@ export function useMarket(user, expire) {
       cleanup(() => clearTimeout(delay))
     })
     watch(stockCodes, () => loadQuotes(), { immediate: true })
+    watch(industryCodes, loadIndustries)
     watch(trendCodes, () => loadTrends())
     watch(
       [selectedCode, period, adjust],
@@ -323,19 +404,28 @@ export function useMarket(user, expire) {
       },
       { immediate: true },
     )
+    let mounted = true
     onMounted(() => {
-      loadOverview()
-      schedule()
+      // 优先加载三大指数与主图，避免冷启动时同时争用上游的两个请求名额。
+      loadOverview().then(() => {
+        if (mounted && !controllers.has('sectors') && !sectors.value) loadSectors()
+      })
+      if (!document.hidden) polling.schedule()
       document.addEventListener('visibilitychange', resume)
     })
     onUnmounted(() => {
-      clearInterval(timer)
+      mounted = false
+      polling.pause()
       document.removeEventListener('visibilitychange', resume)
       controllers.forEach((c) => c.abort())
     })
   }
   return {
     preview,
+    sectors,
+    heatmap,
+    sectorQuery,
+    loadSectors,
     tab,
     switchTab,
     watched,

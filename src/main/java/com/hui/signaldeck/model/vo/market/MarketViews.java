@@ -26,9 +26,28 @@ public final class MarketViews {
     /** 批量查询允许部分成功。unavailableCodes 中的代码无可用报价，不能按零价格处理。 */
     public record Quotes(List<Quote> items, List<String> unavailableCodes) {}
 
+    /** total 是可展示的板块数。previousCloseOnly 为真时仅按代码展示昨收，不参与当日排名。 */
+    public record SectorPage(String tag, String sort, String order, int page, int size,
+                             int total, int unavailableCount, boolean stale, boolean previousCloseOnly,
+                             List<Sector> items) {}
+
+    /** 热力图返回整个分类的快照，不附带日线。面积和颜色分别使用成交额与涨跌幅。 */
+    public record SectorMap(String tag, int total, int unavailableCount, boolean stale,
+                            boolean previousCloseOnly, List<Sector> items) {}
+
+    /** lastPrice 为指数点位，changePct 为百分数。走势为空时仍可独立展示快照。 */
+    public record Sector(String thscode, String name, BigDecimal lastPrice, BigDecimal previousClose, BigDecimal changePct,
+                         BigDecimal volume, BigDecimal turnover, Long snapshotTime, List<Close> recentCloses) {}
+
     /** 指数聚合线的 dateMs 取最后一条日线的时间，partial 标记周期尚未结束或数据可能不完整。 */
     public record Bar(long dateMs, BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close,
                       BigDecimal volume, BigDecimal turnover, boolean partial) {}
 
     public record History(String thscode, String interval, String adjust, List<Bar> bars, boolean stale) {}
+
+    /** id 用于列表去重，seq 保留原始分页精度，detailId 仅用于站内详情请求。 */
+    public record NewsItem(String id, String title, String summary, Long time, String url,
+                           String seq, String detailId, String label, boolean important, String cover) {}
+    public record NewsPage(List<NewsItem> items, String nextCursor, boolean truncated) {}
+    public record NewsDetail(String title, String source, String content) {}
 }

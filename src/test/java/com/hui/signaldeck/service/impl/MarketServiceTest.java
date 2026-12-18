@@ -73,6 +73,175 @@ class MarketServiceTest {
 
     @AfterEach void cleanup() { service.close(); }
 
+    @Test void tradingDayUsesShanghaiDateAndDoesNotLoadQuotes() {
+        assertTrue(service.isTradingDay());
+        clock.current = Instant.parse("2026-12-17T16:00:00Z");
+        assertFalse(service.isTradingDay()); // 周五未列入模拟交易日历
+        clock.current = Instant.parse("2026-12-19T02:00:00Z");
+        client.days = List.of("20261219");
+        assertFalse(service.isTradingDay());
+        clock.current = Instant.parse("2026-12-21T02:00:00Z");
+        client.days = List.of();
+        assertThrows(FuyaoFailure.class, service::isTradingDay);
+        assertEquals(0, client.snapshots.get());
+        assertEquals(0, client.histories.get());
+    }
+
+    @Test void sectorsRankAllBatchesBeforePagingAndLoadOnlyVisibleTrends() {
+        var upstream = new Stub() {
+            int catalogs;
+            List<String> requested;
+            @Override public List<Security> sectorCatalog(String tag) {
+                catalogs++;
+                var list = new ArrayList<Security>();
+                for (int i = 0; i < 204; i++) list.add(new Security((881000 + i) + ".TI", "行业" + i, null));
+                list.add(new Security("881201.ti", "重复", null));
+                list.add(new Security(STOCK, "个股", null));
+                return list;
+            }
+            @Override public Page<Price> snapshot(boolean index, List<String> codes) {
+                assertTrue(index);
+                snapshots.incrementAndGet();
+                return new Page<>(123L, codes.stream().filter(c -> !c.equals("881203.TI")).map(c -> {
+                    int n = Integer.parseInt(c.substring(3, 6));
+                    return new Price(c,TEN,ONE,n == 202 ? null : BigDecimal.valueOf(n / 2),
+                            ONE,ONE,TEN,ONE,ONE,BigDecimal.valueOf(202 - n));
+                }).toList());
+            }
+            @Override public List<Group> history(boolean index, List<String> codes, String interval,
+                                                 long start, long end, String adjust) {
+                assertTrue(index);
+                assertNull(adjust);
+                assertEquals("1d", interval);
+                requested = codes;
+                return super.history(index, codes, interval, start, end, adjust);
+            }
+        };
+        var market = new MarketServiceImpl(upstream, clock, Duration.ofSeconds(15));
+        try {
+            var first = market.sectors("industry", "changePct", "desc", 1, 2);
+            assertEquals(203, first.total());
+            var map = market.sectorMap("industry");
+            assertEquals(203, map.items().size());
+            assertEquals(1, map.unavailableCount());
+            assertTrue(map.items().stream().allMatch(s -> s.recentCloses().isEmpty()));
+            assertEquals("行业200", market.sectorDetail("industry", "881200.ti").name());
+            assertEquals(1, upstream.histories.get());
+            assertEquals(1, first.unavailableCount());
+            assertEquals("行业200", first.items().get(0).name());
+            assertEquals(List.of("881200.TI", "881201.TI"), upstream.requested);
+            assertEquals("881198.TI", market.sectors("industry","changePct","desc",2,2).items().get(0).thscode());
+            assertEquals("881202.TI", market.sectors("industry","turnover","asc",1,2).items().get(0).thscode());
+            assertNull(market.sectors("industry","changePct","asc",21,10).items().get(2).changePct());
+            int queries = upstream.histories.get();
+            assertTrue(market.sectors("industry","turnover","desc",22,10).items().isEmpty());
+            assertEquals(queries, upstream.histories.get());
+            assertEquals(1, upstream.catalogs);
+            assertEquals(2, upstream.snapshots.get());
+        } finally { market.close(); }
+    }
+
+    @Test void sectorsShowPreviousCloseOnlyUntilOpeningAndNeverMixPrices() {
+        var upstream = new Stub() {
+            @Override public List<Security> sectorCatalog(String tag) {
+                return List.of(new Security("881002.TI", "乙", null), new Security("881001.TI", "甲", null));
+            }
+            @Override public Page<Price> snapshot(boolean index, List<String> codes) {
+                boolean open = snapshots.incrementAndGet() > 1;
+                return new Page<>(123L, List.of(
+                        new Price("881002.TI", open ? TEN : null, ONE, ONE, TWO, null,null,null,TEN,TEN),
+                        new Price("881001.TI", null,null,null, ONE, null,null,null,null,null)));
+            }
+        };
+        var market = new MarketServiceImpl(upstream, clock, Duration.ofSeconds(15));
+        try {
+            clock.current = Instant.parse("2026-12-17T01:14:59Z");
+            var before = market.sectors("industry","changePct","desc",1,6);
+            assertTrue(before.previousCloseOnly());
+            assertTrue(market.sectorMap("industry").previousCloseOnly());
+            var detail = market.sectorDetail("industry", "881002.TI");
+            assertEquals(TWO, detail.prevPrice());
+            assertNull(detail.lastPrice());
+            assertNull(detail.turnover());
+            assertEquals(2, before.total());
+            assertEquals("甲", before.items().get(0).name());
+            var row = before.items().get(1);
+            assertEquals(TWO, row.previousClose());
+            assertNull(row.lastPrice());
+            assertNull(row.changePct());
+            assertNull(row.turnover());
+            assertNull(row.volume());
+            clock.current = clock.current.plusSeconds(2);
+            var after = market.sectors("industry","changePct","desc",1,6);
+            assertFalse(after.previousCloseOnly());
+            assertEquals(1, after.total());
+            assertEquals(1, after.unavailableCount());
+            assertEquals(TEN, after.items().get(0).lastPrice());
+        } finally { market.close(); }
+    }
+
+    @Test void sectorBarsUseOnlyCatalogIndicesAndAggregateDailyCandles() {
+        String symbol = "886042.TI";
+        var upstream = new Stub() {
+            @Override public List<Security> sectorCatalog(String tag) {
+                return List.of(new Security(tag.equals("industry") ? "881101.TI" : symbol, tag, null));
+            }
+            @Override public List<Group> history(boolean index, List<String> codes, String interval,
+                                                 long start, long end, String adjust) {
+                assertTrue(index);
+                assertEquals(List.of(symbol), codes);
+                assertNull(adjust);
+                assertEquals("1d", interval);
+                return List.of(new Group(symbol, 123L, List.of(candle("2026-12-15", ONE, TWO, ONE),
+                        candle("2026-12-16", TWO, TEN, TWO))));
+            }
+        };
+        var market = new MarketServiceImpl(upstream, clock, Duration.ofSeconds(15));
+        try {
+            String from = "2026-12-15", to = "2026-12-17";
+            assertEquals(2, market.bars("886042.ti","1d",from,to,null).bars().size());
+            for (var interval : List.of("1w","1mo")) {
+                var bars = market.bars(symbol, interval, from, to, null).bars();
+                assertEquals(1, bars.size());
+                assertEquals(ONE, bars.get(0).open());
+                assertEquals(TEN, bars.get(0).close());
+                assertEquals(ONE.add(TWO), bars.get(0).volume());
+                assertTrue(bars.get(0).partial());
+            }
+            assertThrows(BusinessException.class, () -> market.bars("999999.TI","1d",from,to,null));
+            assertThrows(BusinessException.class, () -> market.bars(symbol,"1d",from,to,"none"));
+            assertThrows(BusinessException.class, () -> market.sectorMap("region"));
+            assertThrows(BusinessException.class, () -> market.sectorDetail("industry", symbol));
+        } finally { market.close(); }
+    }
+
+    @Test void sectorHistoryFailureAndSnapshotFallbackKeepOriginalTimes() {
+        var upstream = new Stub() {
+            @Override public List<Security> sectorCatalog(String tag) {
+                return List.of(new Security(tag.equals("industry") ? "881101.TI" : "886042.TI", tag, null));
+            }
+        };
+        var market = new MarketServiceImpl(upstream, clock, Duration.ofSeconds(15));
+        try {
+            upstream.groups = List.of(new Group("881101.TI", 123L, List.of(
+                    candle("2026-12-16", ONE, TWO, TEN), candle("2026-12-17", TWO, TEN, TEN))));
+            var industry = market.sectors("industry","changePct","desc",1,10);
+            assertEquals(1, industry.items().get(0).recentCloses().size());
+            upstream.failHistory = true;
+            var concept = market.sectors("cn_concept","changePct","desc",1,10);
+            assertEquals("886042.TI", concept.items().get(0).thscode());
+            assertTrue(concept.items().get(0).recentCloses().isEmpty());
+            clock.current = clock.current.plusSeconds(16);
+            upstream.failed = true;
+            var old = market.sectors("cn_concept","changePct","desc",1,10);
+            assertTrue(old.stale());
+            assertEquals(123L, old.items().get(0).snapshotTime());
+            clock.current = clock.current.plusSeconds(105);
+            assertThrows(FuyaoFailure.class, () -> market.sectors("cn_concept","changePct","desc",1,10));
+            assertThrows(BusinessException.class, () -> market.quotes("881101.TI"));
+        } finally { market.close(); }
+    }
+
     @Test void concurrentQueriesShareOneLoad() throws Exception {
         var pool = Executors.newFixedThreadPool(8);
         try {

@@ -43,6 +43,8 @@ let chart, observer
 
 function draw() {
   const rows = props.rows
+  // 空数据时保留画布和实例，在新行情绘制前由局部遮罩隔离上一只股票。
+  if (!rows.length) return
   const narrow = root.value.clientWidth < 520
   const style = getComputedStyle(root.value)
   const css = (name) => style.getPropertyValue('--' + name).trim()
@@ -179,7 +181,7 @@ onMounted(() => {
   // 十字线联动顶部读数，避免浮窗遮挡实体与均线。
   chart.on('updateAxisPointer', ({ axesInfo }) => {
     const index = axesInfo?.find((axis) => axis.axisDim === 'x')?.value
-    cursor.value = Number.isInteger(index) ? index : null
+    cursor.value = Number.isInteger(index) && props.rows[index] ? index : null
   })
   chart.on('globalout', () => { cursor.value = null })
   observer = new ResizeObserver(() => {
@@ -205,22 +207,28 @@ onUnmounted(() => {
   <div class="readout">
     <template v-if="period">
       <span v-for="i in [0, 3, 2, 1]" :key="i">
-        {{ labels[i] }} <b>{{ numeric(row.candle[i]) }}</b>
+        {{ labels[i] }} <b>{{ numeric(row?.candle[i]) }}</b>
       </span>
     </template>
-    <span v-else>价格 <b>{{ numeric(row.close) }}</b></span>
-    <span>成交量 <b>{{ formatVolume(row.volume) }}</b></span>
+    <span v-else>价格 <b>{{ numeric(row?.close) }}</b></span>
+    <span>成交量 <b>{{ formatVolume(row?.volume) }}</b></span>
   </div>
   <div class="averages">
     <span v-for="ma in averages" :key="ma.name" :class="ma.name">
       {{ ma.name }}　{{ price(ma.values[active]) }}
     </span>
-    <span>{{ row.label }}{{ row.partial ? '（数据未完整）' : '' }}</span>
+    <span>{{ row?.label ?? '—' }}{{ row?.partial ? '（数据未完整）' : '' }}</span>
   </div>
-  <div
-    ref="root"
-    class="chart"
-    role="img"
-    :aria-label="stock.name + (preview ? '模拟' : '') + '行情图'"
-  ></div>
+  <div class="chart">
+    <div
+      ref="root"
+      class="chart-canvas"
+      role="img"
+      :aria-hidden="!rows.length"
+      :aria-label="stock.name + (preview ? '模拟' : '') + '行情图'"
+    ></div>
+    <div v-if="!rows.length" class="placeholder" role="status">
+      <slot />
+    </div>
+  </div>
 </template>

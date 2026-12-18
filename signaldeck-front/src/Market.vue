@@ -16,16 +16,22 @@ import {
 } from 'lucide-vue-next'
 import Brand from './Brand.vue'
 import TrendLine from './TrendLine.vue'
+import SectorBoard from './SectorBoard.vue'
 import { price, pct, color } from './market'
 import { isIndex, timestamp } from './quotes'
 import { useMarket } from './useMarket'
 import { useMarketLayout } from './useMarketLayout'
 
 const Chart = defineAsyncComponent(() => import('./Chart.vue'))
+const NewsCenter = defineAsyncComponent(() => import('./NewsCenter.vue'))
 const props = defineProps(['user'])
 const emit = defineEmits(['logout', 'expired'])
 const {
   preview,
+  sectors,
+  heatmap,
+  sectorQuery,
+  loadSectors,
   tab,
   switchTab,
   watched,
@@ -84,16 +90,13 @@ function submitSearch() {
         <Brand />
         <nav aria-label="主导航">
           <button
-            v-for="name in ['行情', '自选股']"
+            v-for="name in ['行情', '自选股', '资讯']"
             :key="name"
             :class="{ active: tab === name }"
             :aria-current="tab === name ? 'page' : undefined"
             @click="switchTab(name)"
           >
             {{ name }}
-          </button>
-          <button :aria-expanded="panel === '资讯'" @click.stop="open('资讯')">
-            资讯
           </button>
         </nav>
         <div class="search" @click.stop>
@@ -202,17 +205,11 @@ function submitSearch() {
             </button></template
           >
           <p v-if="panel === '通知'">暂无新通知</p>
-          <template v-if="panel === '资讯'">
-            <p>{{ preview ? '模拟市场简报' : '市场简报' }}</p>
-            <p v-for="s in overview" :key="s.code">
-              {{ s.name }}　{{ price(s.price) }}　{{ pct(s)
-              }}{{ s.stale ? '（缓存）' : '' }}
-            </p>
-          </template>
         </section>
       </div>
     </header>
-    <main class="wrap">
+    <NewsCenter v-if="tab === '资讯'" :preview="preview" @expired="emit('expired')" />
+    <main v-show="tab !== '资讯'" class="wrap">
       <div class="summary">
         <h2 v-if="watching">
           自选股
@@ -240,7 +237,7 @@ function submitSearch() {
       <p v-if="failed" class="notice" role="status">
         部分行情暂时无法更新，请稍后重试。
       </p>
-      <div v-if="!watching" class="indices">
+      <div v-if="tab === '行情'" class="indices">
         <button
           v-for="s in overview"
           :key="s.code"
@@ -278,10 +275,11 @@ function submitSearch() {
             :title="timestamp(s.time)"
             :aria-pressed="selected.code === s.code"
           >
-            <span
-              >{{ s.name
-              }}<small v-if="s.name !== s.code">{{ s.code }}</small></span
-            >
+            <span class="stock-label">
+              <span :title="s.name">{{ s.name }}</span>
+              <small v-if="s.name !== s.code">{{ s.code }}</small>
+              <small class="industry" :title="s.industry || '暂无行业信息'">{{ s.industry || '—' }}</small>
+            </span>
             <TrendLine :stock="s" />
             <span :class="color(s)">{{ price(s.price) }}</span>
             <span :class="color(s)"
@@ -365,14 +363,12 @@ function submitSearch() {
             </div>
           </div>
           <Chart
-            v-if="chartRows.length"
             :stock="selected"
             :period="period"
             :rows="chartRows"
             :preview="preview"
             :dark="dark"
-          />
-          <div v-else class="chart placeholder" role="status">
+          >
             {{
               status.bars === 'loading'
                 ? '正在加载走势…'
@@ -383,14 +379,16 @@ function submitSearch() {
             <button v-if="status.bars === 'error'" @click="loadHistory()">
               重新加载
             </button>
+          </Chart>
+          <div v-if="watching && inWatchlist" class="industry-detail">
+            {{ selected.industry === '指数' ? '标的类型' : '所属行业' }}
+            <span>{{ selected.industry || '—' }}</span>
           </div>
           <div v-if="!preview" class="chart-meta">
             <span v-if="selected.time"
               >快照 {{ timestamp(selected.time) }}</span
             >
-            <span v-if="chartRows.length"
-              >K 线截至 {{ chartRows.at(-1).label }}</span
-            >
+            <span>K 线截至 <time>{{ chartRows.at(-1)?.label ?? '—' }}</time></span>
             <span v-if="partial">含未完成或缺失数据的周期</span>
             <span
               class="stale"
@@ -409,6 +407,17 @@ function submitSearch() {
           </div>
         </section>
       </div>
+      <SectorBoard
+        v-if="tab === '行情'"
+        v-model:query="sectorQuery"
+        v-model:heatmap="heatmap"
+        :dark="dark"
+        @expired="emit('expired')"
+        :data="sectors"
+        :status="status.sectors"
+        :preview="preview"
+        @retry="loadSectors"
+      />
     </main>
   </div>
 </template>

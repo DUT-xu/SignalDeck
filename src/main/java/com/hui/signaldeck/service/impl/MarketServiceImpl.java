@@ -23,6 +23,8 @@ public class MarketServiceImpl implements MarketService {
     private final FuyaoClient client;
     private final MarketReference reference;
     private final MarketHistory history;
+    private final MarketSectors sectors;
+    private final MarketNews news;
     private final Clock clock;
     private final Duration activeTtl;
     private final Object stocksLock = new Object();
@@ -43,6 +45,23 @@ public class MarketServiceImpl implements MarketService {
         this.activeTtl = activeTtl;
         reference = new MarketReference(client, clock);
         history = new MarketHistory(client, clock, reference);
+        sectors = new MarketSectors(client, clock, history, reference, this::fresh);
+        news = new MarketNews(client, clock);
+    }
+
+    @Override
+    public NewsPage news(String channel, String cursor, String since, String date, String code) {
+        return news.list(channel, cursor, since, date, code);
+    }
+
+    @Override
+    public NewsDetail newsDetail(String kind, String id) {
+        return news.detail(kind, id);
+    }
+
+    @Override
+    public byte[] newsCover(String file, boolean featured) {
+        return news.images.get(file, featured);
     }
 
     @PreDestroy
@@ -61,17 +80,51 @@ public class MarketServiceImpl implements MarketService {
     }
 
     @Override
+    public boolean isTradingDay() {
+        LocalDate today = LocalDate.now(clock);
+        if (today.getDayOfWeek().getValue() > 5) return false;
+        // 日历不可用时不能让浏览器把猜测的交易状态缓存一整天。
+        return reference.calendar().orElseThrow(FuyaoFailure::unavailable).contains(today);
+    }
+
+    @Override
     public Quotes overview() {
         return fetch(INDICES, true);
     }
 
     @Override
+    public SectorPage sectors(String tag, String sort, String order, int page, int size) {
+        return sectors.rank(tag, sort, order, page, size);
+    }
+
+    @Override
+    public SectorMap sectorMap(String tag) {
+        return sectors.heatmap(tag);
+    }
+
+    @Override
+    public Quote sectorDetail(String tag, String code) {
+        return sectors.detail(tag, code);
+    }
+
+    @Override
     public Quotes quotes(String codes) {
+        return fetch(batchCodes(codes), false);
+    }
+
+    @Override
+    public Map<String, List<String>> industries(String codes) {
+        var stocks = batchCodes(codes);
+        if (stocks.stream().anyMatch(MarketReference::index)) throw invalid();
+        return reference.industries(stocks);
+    }
+
+    private static List<String> batchCodes(String codes) {
         if (codes == null || codes.length() > 300) throw invalid();
         // 保留末尾空项，使多余逗号也能触发校验。数量上限按去重前的输入计算。
         String[] input = codes.split(",", -1);
         if (input.length > 20) throw invalid();
-        return fetch(Arrays.stream(input).map(MarketReference::code).distinct().toList(), false);
+        return Arrays.stream(input).map(MarketReference::code).distinct().toList();
     }
 
     private Quotes fetch(List<String> codes, boolean overview) {
@@ -92,7 +145,7 @@ public class MarketServiceImpl implements MarketService {
         Map<String, List<Close>> lines = Map.of();
         if (overview && !available.isEmpty()) {
             try {
-                lines = history.sparklines();
+                lines = history.sparklines(INDICES);
             } catch (FuyaoFailure ignored) {
                 // 历史收盘价只用于概览小图，获取失败仍可展示指数快照。
             }
@@ -118,16 +171,15 @@ public class MarketServiceImpl implements MarketService {
      * 按上海时间判断是否可复用快照。交易中使用短缓存，休市时最长复用 5 分钟。
      * 开盘边界优先于短缓存期限，避免刚开盘仍显示休市时取到的价格。
      */
-    private boolean fresh(Snapshot cached) {
-        if (cached == null) return false;
+    private boolean fresh(Instant fetchedAt) {
         var now = ZonedDateTime.now(clock);
-        var then = cached.fetchedAt().atZone(SHANGHAI);
+        var then = fetchedAt.atZone(SHANGHAI);
         // 分别在早盘集合竞价开始和午后开盘时刷新。
         if (!now.toLocalDate().equals(then.toLocalDate())) return false;
         for (LocalTime opening : List.of(LocalTime.of(9,15), LocalTime.of(13,0))) {
             if (then.toLocalTime().isBefore(opening) && !now.toLocalTime().isBefore(opening)) return false;
         }
-        Duration age = Duration.between(cached.fetchedAt(), now.toInstant());
+        Duration age = Duration.between(fetchedAt, now.toInstant());
         if (age.compareTo(activeTtl) < 0) return true;
         if (age.compareTo(Duration.ofMinutes(5)) >= 0) return false;
         int time = now.getHour() * 100 + now.getMinute();
@@ -149,7 +201,7 @@ public class MarketServiceImpl implements MarketService {
             var missing = new ArrayList<String>();
             for (var code : codes) {
                 Snapshot cached = snapshots.getIfPresent(code);
-                if (fresh(cached)) result.put(code, cached);
+                if (cached != null && fresh(cached.fetchedAt())) result.put(code, cached);
                 else missing.add(code);
             }
             if (missing.isEmpty()) return;

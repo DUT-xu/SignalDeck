@@ -56,7 +56,7 @@ export function barQuery(code, period, adjust, now = Date.now()) {
     interval: ['', '1d', '1w', '1mo'][period],
     from: dayFormat.format(now - days * 86400000),
     to: dayFormat.format(now),
-    ...(!isIndex(code) ? { adjust } : {}),
+    ...(!isIndex(code) && !code.endsWith('.TI') ? { adjust } : {}),
   }
 }
 

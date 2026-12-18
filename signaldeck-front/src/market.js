@@ -3,16 +3,16 @@ export const stocks = [
   ['上证指数', '000001', 3382.18, 0.68],
   ['深证成指', '399001', 10584.32, -0.42],
   ['创业板指', '399006', 2186.65, 1.12],
-  ['贵州茅台', '600519', 1742.5, 0.86],
-  ['宁德时代', '300750', 184.2, -1.35],
-  ['招商银行', '600036', 35.88, 0.56],
-  ['比亚迪', '002594', 252.3, 2.04],
-  ['中国平安', '601318', 48.76, -0.73],
-  ['中芯国际', '688981', 91.22, 1.35],
-  ['东方财富', '300059', 23.68, -0.85],
-  ['紫金矿业', '601899', 26.52, 1.52],
-  ['长江电力', '600900', 25.82, -0.23],
-].map(([name, code, price, change]) => ({ name, code, price, change }))
+  ['贵州茅台', '600519', 1742.5, 0.86, '白酒'],
+  ['宁德时代', '300750', 184.2, -1.35, '电池'],
+  ['招商银行', '600036', 35.88, 0.56, '银行'],
+  ['比亚迪', '002594', 252.3, 2.04, '汽车整车'],
+  ['中国平安', '601318', 48.76, -0.73, '保险'],
+  ['中芯国际', '688981', 91.22, 1.35, '半导体'],
+  ['东方财富', '300059', 23.68, -0.85, '证券'],
+  ['紫金矿业', '601899', 26.52, 1.52, '工业金属'],
+  ['长江电力', '600900', 25.82, -0.23, '电力'],
+].map(([name, code, price, change, industry = '指数']) => ({ name, code, price, change, industry }))
 export const price = (n) =>
   Number.isFinite(n)
     ? n.toLocaleString('en-US', {
@@ -50,12 +50,14 @@ export function movingAverage(rows, size) {
   })
 }
 
-const volumeFormat = new Intl.NumberFormat('zh-CN', {
+const compactFormat = new Intl.NumberFormat('zh-CN', {
   notation: 'compact',
   maximumFractionDigits: 2,
 })
 export const formatVolume = (shares) =>
-  Number.isFinite(shares) ? volumeFormat.format(shares) + '股' : '—'
+  Number.isFinite(shares) ? compactFormat.format(shares) + '股' : '—'
+export const formatTurnover = (yuan) =>
+  Number.isFinite(yuan) ? compactFormat.format(yuan) + '元' : '—'
 
 const pad = (n) => String(n).padStart(2, '0')
 

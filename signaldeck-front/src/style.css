@@ -108,7 +108,7 @@ h1 {
   letter-spacing: -0.04em;
   margin-bottom: 32px;
 }
-label {
+.login label {
   font-size: 14px;
   font-weight: 500;
   color: #303b50;
@@ -227,9 +227,6 @@ footer button {
   }
   h1 {
     font-size: 28px;
-  }
-  label {
-    margin-top: 20px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

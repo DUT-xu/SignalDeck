@@ -31,7 +31,11 @@ final class MarketReference {
             .maximumSize(1000).expireAfterWrite(Duration.ofMinutes(5)).build();
     private final Cache<String,String> searchNames = Caffeine.newBuilder()
             .maximumSize(2000).expireAfterWrite(Duration.ofDays(1)).build();
+    private final Cache<String, List<String>> industries = Caffeine.newBuilder()
+            .maximumSize(10000).expireAfterWrite(Duration.ofHours(12)).build();
     private final Cache<LocalDate, Set<LocalDate>> calendars = Caffeine.newBuilder().maximumSize(2).build();
+    private final Cache<String, Map<String,String>> catalogs = Caffeine.newBuilder()
+            .maximumSize(2).expireAfterWrite(Duration.ofHours(12)).build();
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private volatile Map<String,String> names = Map.of();
     private volatile Instant nextRefresh = Instant.MIN;
@@ -53,6 +57,42 @@ final class MarketReference {
         String code = raw.strip().toUpperCase(Locale.ROOT);
         if (!CODE.matcher(code).matches()) throw invalid();
         return code;
+    }
+
+    /** 按个股缓存，调整自选列表时只批量补查缺项。仅明确返回的空列表代表暂无行业。 */
+    Map<String, List<String>> industries(List<String> codes) {
+        return industries.getAll(codes, missing -> {
+            var result = new HashMap<String, List<String>>();
+            for (var group : client.industries(List.copyOf(missing))) {
+                if (group.thscode() == null || !missing.contains(group.thscode()) || group.index_list() == null) continue;
+                var names = group.index_list().stream()
+                        .filter(i -> i != null && "industry".equals(i.type()) && i.name() != null)
+                        .map(i -> i.name().strip()).filter(name -> !name.isEmpty()).distinct().toList();
+                result.put(group.thscode(), names);
+            }
+            if (result.isEmpty()) throw FuyaoFailure.unavailable();
+            return result;
+        });
+    }
+
+    Map<String,String> sectors(String tag) {
+        if (!("industry".equals(tag) || "cn_concept".equals(tag))) throw invalid();
+        return catalogs.get(tag, key -> {
+            var names = new LinkedHashMap<String,String>();
+            for (var item : client.sectorCatalog(key)) {
+                if (item.thscode() == null || item.name() == null || item.name().isBlank()) continue;
+                var code = item.thscode().strip().toUpperCase(Locale.ROOT);
+                if (code.matches("[0-9]{6}\\.TI")) names.putIfAbsent(code, item.name().strip());
+            }
+            if (names.isEmpty()) throw FuyaoFailure.unavailable();
+            return Collections.unmodifiableMap(names);
+        });
+    }
+
+    /** 只允许在行业或概念目录中查到的板块，先检查已加载目录，避免重复访问上游。 */
+    boolean knownSector(String code) {
+        if (catalogs.asMap().values().stream().anyMatch(names -> names.containsKey(code))) return true;
+        return sectors("industry").containsKey(code) || sectors("cn_concept").containsKey(code);
     }
 
     static boolean index(String code) {

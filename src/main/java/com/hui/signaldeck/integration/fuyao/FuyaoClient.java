@@ -69,9 +69,20 @@ public class FuyaoClient {
                 "asset_type", "a-share,a-share-index"), Security.class).item();
     }
 
+    public List<Security> sectorCatalog(String tag) {
+        return get("/api/a-share-index/catalog/ths-index-list", Map.of("tag", tag), Security.class).item();
+    }
+
     public List<Security> directory(int offset, int limit) {
         return get("/api/meta/tickers/list", Map.of("asset_type", "a-share",
                 "offset", offset, "limit", limit), Security.class).item();
+    }
+
+    /** 个股反查接口使用单数 thscode，支持逗号分隔的完整代码。 */
+    public List<StockIndices> industries(List<String> codes) {
+        if (codes.isEmpty() || codes.size() > 100) throw new IllegalArgumentException("invalid batch");
+        return get("/api/a-share-index/constituents/ths-index-list-by-stock",
+                Map.of("thscode", String.join(",", codes), "type", "industry"), StockIndices.class).item();
     }
 
     public List<TradingDay> calendar(LocalDate start, LocalDate end) {
@@ -110,9 +121,9 @@ public class FuyaoClient {
 
     /**
      * 上游 HTTP 200 仍可能携带非零业务码，HTTP 429 也可能没有 JSON 响应体。
-     * 先处理 HTTP 状态，再检查业务码和 data.item 结构，最后按端点类型解析记录。
+     * 先处理 HTTP 状态，再检查业务码和 data 结构，最后按端点类型解析记录。
      */
-    private <T> Page<T> get(String path, Map<String, ?> params, Class<T> type) {
+    private JsonNode request(String path, Map<String, ?> params) {
         checkAccess(path);
         try {
             if (!slots.tryAcquire(1, TimeUnit.SECONDS)) throw FuyaoFailure.unavailable();
@@ -142,10 +153,8 @@ public class FuyaoClient {
                         requestId, params.containsKey("thscodes") ? params.get("thscodes").toString().split(",").length : 0);
                 if (code != 0) throw failure(path, code, response.getHeaders());
                 JsonNode data = body.path("data");
-                if (!data.path("item").isArray()) throw FuyaoFailure.unavailable();
-                Page<T> page = JSON.convertValue(data, JSON.getTypeFactory().constructParametricType(Page.class, type));
-                if (page.item().stream().anyMatch(Objects::isNull)) throw FuyaoFailure.unavailable();
-                return page;
+                if (!data.isObject()) throw FuyaoFailure.unavailable();
+                return data;
             });
         } catch (FuyaoFailure ex) {
             throw ex;
@@ -156,6 +165,31 @@ public class FuyaoClient {
             slots.release();
             log.debug("Fuyao {} elapsedMs={}", path, (System.nanoTime() - started) / 1_000_000);
         }
+    }
+
+    private <T> Page<T> get(String path, Map<String, ?> params, Class<T> type) {
+        var data = request(path, params);
+        if (!data.path("item").isArray()) throw FuyaoFailure.unavailable();
+        try {
+            Page<T> page = JSON.convertValue(data, JSON.getTypeFactory().constructParametricType(Page.class, type));
+            if (page.item().stream().anyMatch(Objects::isNull)) throw FuyaoFailure.unavailable();
+            return page;
+        } catch (IllegalArgumentException e) {
+            throw FuyaoFailure.unavailable();
+        }
+    }
+
+    // 资讯列表返回 items 和各自的游标，详情返回对象。仅允许访问已接入的固定路径。
+    public enum NewsEndpoint {
+        FLASH("flash/list"), REFRESH("flash/refresh"), ARTICLE("article/detail"),
+        MOVES("anomaly/analysis"), NOTICES("notice/list"), NOTICE("notice/detail"), TOPICS("topic/hot-list");
+
+        private final String path;
+        NewsEndpoint(String path) { this.path = "/api/news/" + path; }
+    }
+
+    public JsonNode news(NewsEndpoint endpoint, Map<String, ?> params) {
+        return request(endpoint.path, params);
     }
 
     private FuyaoFailure failure(String path, int code, HttpHeaders headers) {

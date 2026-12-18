@@ -228,10 +228,34 @@
 }
 .row span:first-child { text-align: left; overflow-wrap: anywhere }
 .row small { display: block; margin-top: 4px; font-size: 12px }
+.stock-label { min-width: 0; line-height: 1.2 }
+.stock-label > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.stock-label small { margin-top: 2px }
+.stock-label .industry {
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 5px;
+  margin-top: 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+  font-size: 11px;
+  font-weight: 500;
+}
+.row[aria-pressed="true"] .industry {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.industry-detail { margin-top: 10px; font-size: 12px; color: var(--muted) }
+.industry-detail span { margin-left: 5px; color: var(--ink) }
 button.row {
   border-top: 1px solid var(--border);
-  flex: 1 0 68px;
-  max-height: 96px;
+  /* 行高只随窗口变化，不跟随右侧行情内容伸缩。 */
+  flex: 0 0 clamp(68px, 12vh, 96px);
 }
 button.row:hover, button.row[aria-pressed="true"] { background: var(--soft) }
 button.row[aria-pressed="true"] {
@@ -327,12 +351,25 @@ button.row:focus-visible { outline-offset: -3px }
 }
 .averages span:last-child { margin-left: auto }
 .chart {
+  position: relative;
   height: clamp(320px, 49vh, 580px);
   margin-top: 10px;
   overflow: hidden;
 }
-.columns .chart, .expanded .chart { height: clamp(355px, 58vh, 660px) }
+.chart-canvas, .placeholder { position: absolute; inset: 0 }
+.chart-canvas[aria-hidden="true"] { visibility: hidden }
+.placeholder { background: var(--surface) }
+@media (min-width: 681px) {
+  /* 自选股面板预留标题、读数与底栏，窄列换行时由绘图区消化高度差。 */
+  .columns .prices, .expanded .prices {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(clamp(355px, 58vh, 660px) + 12em);
+  }
+  .columns .chart, .expanded .chart { flex: 1 0 260px; height: auto }
+}
 .chart-meta { margin-top: 10px; gap: 5px 14px; font-size: 12px }
+.chart-meta time { display: inline-block; min-width: 10ch }
 .chart-meta select { margin-left: auto }
 .placeholder {
   display: flex;
@@ -352,6 +389,26 @@ button.row:focus-visible { outline-offset: -3px }
 @container details (max-width: 545px) {
   .top h2 small { display: none }
   .quote-title { font-size: 13px }
+}
+@container details (max-width: 470px) {
+  /* 窄屏的读数分两行排列，避免占位符替换为数字时把图表推下去。 */
+  .readout:has(> span:nth-child(5)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: center;
+  }
+  .readout > span:nth-child(5) {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    text-align: right;
+  }
+  .readout > span:nth-child(5) b { display: block; margin: 5px 0 0 }
+  .chart-meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .chart-meta span { grid-column: 1 }
+  .chart-meta select { grid-column: 2; grid-row: 1 / 3 }
 }
 @media (max-width: 980px) {
   .bar { gap: 14px }
@@ -374,9 +431,9 @@ button.row:focus-visible { outline-offset: -3px }
   .market .wrap { width: 94% }
   .market main { padding-top: 16px }
   .columns { display: flex; gap: 12px; flex-direction: column }
-  .columns .watch { contain: none; max-height: 320px }
+  .columns .watch { contain: none; max-height: 308px }
   .divider { display: none }
-  .watch button.row { flex: 0 0 54px }
+  .watch button.row { flex: 0 0 68px }
   .watch .captions { flex-basis: 34px }
   .bar { gap: 7px 12px }
   .bar .brand { font-size: 19px; gap: 5px; margin-right: auto }

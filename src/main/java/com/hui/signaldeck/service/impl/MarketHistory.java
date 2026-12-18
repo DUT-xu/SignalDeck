@@ -49,14 +49,14 @@ final class MarketHistory {
     }
 
     // 概览小图与截至今天的短期指数图共用三大指数近 90 个自然日的日线，避免首屏重复查历史。
-    private Map<String,List<Candle>> recent() {
+    private Map<String,List<Candle>> recent(List<String> codes) {
         LocalDate today = LocalDate.now(clock);
-        return read(new Range(INDICES, "1d", null, today.minusDays(90), today));
+        return read(new Range(codes, "1d", null, today.minusDays(90), today));
     }
 
-    Map<String,List<Close>> sparklines() {
+    Map<String,List<Close>> sparklines(List<String> codes) {
         var result = new HashMap<String,List<Close>>();
-        for (var entry : recent().entrySet()) {
+        for (var entry : recent(codes).entrySet()) {
             var points = entry.getValue().stream()
                     .filter(c -> c.close_price() != null && !unfinishedDay(date(c)))
                     .map(c -> new Close(c.date_ms(), c.close_price())).toList();
@@ -73,7 +73,9 @@ final class MarketHistory {
         boolean current = range.to().equals(LocalDate.now(clock));
         return (current ? live : past).get(range, r -> {
             long end = Math.min(clock.millis(), midnight(r.to().plusDays(1)) - 1);
-            var groups = client.history(index(r.codes().get(0)), r.codes(), r.interval(),
+            // 板块和三大指数都走指数历史接口，未复权。
+            String first = r.codes().get(0);
+            var groups = client.history(index(first) || first.endsWith(".TI"), r.codes(), r.interval(),
                     midnight(r.from()), end, r.adjust());
             var result = new HashMap<String,List<Candle>>();
             for (Group group : groups) {
@@ -92,8 +94,10 @@ final class MarketHistory {
     }
 
     History bars(String raw, String interval, String from, String to, String adjust) {
-        String symbol = code(raw);
-        boolean isIndex = index(symbol);
+        String normalized = raw == null ? "" : raw.strip().toUpperCase(Locale.ROOT);
+        boolean sector = normalized.matches("[0-9]{6}\\.TI");
+        String symbol = sector ? normalized : code(raw);
+        boolean isIndex = sector || index(symbol);
         if (!Set.of("1d","1w","1mo").contains(interval)) throw invalid();
         if (isIndex && adjust != null) throw invalid();
         if (!isIndex && adjust == null) adjust = "forward";
@@ -114,8 +118,10 @@ final class MarketHistory {
         // 区间从周中或月中开始时，向前补足首个周期，避免把查询首日开盘价误作周/月开盘价。
         LocalDate queryStart = isIndex ? periodStart(start, interval) : start;
         if (isIndex && queryStart.isBefore(earliest)) queryStart = earliest;
-        boolean useRecent = isIndex && end.equals(today) && !queryStart.isBefore(today.minusDays(90));
-        var rawData = useRecent ? recent() : read(new Range(List.of(symbol), isIndex ? "1d" : interval,
+        if (sector && !reference.knownSector(symbol)) throw invalid();
+        // 三大指数的共享查询不含板块，短区间的板块 K 线也要按自身代码取数。
+        boolean useRecent = index(symbol) && end.equals(today) && !queryStart.isBefore(today.minusDays(90));
+        var rawData = useRecent ? recent(INDICES) : read(new Range(List.of(symbol), isIndex ? "1d" : interval,
                 adjust, queryStart, end));
         // 缺组表示标的未匹配。存在但没有记录的组则正常返回空 K 线列表。
         if (!rawData.containsKey(symbol)) throw new FuyaoFailure(3001);
