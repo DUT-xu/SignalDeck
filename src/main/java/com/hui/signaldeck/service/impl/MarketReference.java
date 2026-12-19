@@ -110,6 +110,7 @@ final class MarketReference {
         return NAMES.containsKey(code);
     }
 
+    // 搜索可能同时命中同号个股和指数，按完整代码及资产类型过滤后再缓存名称。
     List<Instrument> search(String keyword, int limit) {
         if (keyword == null || keyword.isBlank() || keyword.strip().length() > 40 || limit < 1 || limit > 20)
             throw invalid();
@@ -173,6 +174,7 @@ final class MarketReference {
         var missing = codes.stream().filter(c -> !index(c) && !names.containsKey(c)
                 && searchNames.getIfPresent(c) == null).toList();
         if (missing.isEmpty()) return true;
+        // 单个未命中时用六位代码搜索，再核对交易所后缀，避免为一次添加阻塞等待全量目录。
         if (missing.size() == 1) {
             var symbol = missing.get(0);
             return search(symbol.substring(0, 6), 20).stream().anyMatch(s -> symbol.equals(s.thscode()));

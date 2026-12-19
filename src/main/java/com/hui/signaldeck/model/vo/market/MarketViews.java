@@ -49,6 +49,8 @@ public final class MarketViews {
     /** id 用于列表去重，seq 保留原始分页精度，detailId 仅用于站内详情请求。 */
     public record NewsItem(String id, String title, String summary, Long time, String url,
                            String seq, String detailId, String label, boolean important, String cover) {}
+    /** nextCursor 由对应栏目解释，客户端应原样回传。truncated 表示上游截断结果，不代表有下一页。 */
     public record NewsPage(List<NewsItem> items, String nextCursor, boolean truncated) {}
+    /** content 可能包含上游 HTML，展示前需提取纯文本。公告解读不等同于公告原文。 */
     public record NewsDetail(String title, String source, String content) {}
 }

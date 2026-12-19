@@ -147,6 +147,7 @@ public class MarketServiceImpl implements MarketService {
         return Arrays.stream(input).map(MarketReference::code).distinct().toList();
     }
 
+    /** 个股和指数分接口请求，再按输入顺序组装，避免缓存命中顺序或上游返回顺序改变自选列表。 */
     private Quotes fetch(List<String> codes, boolean overview) {
         Map<String, Snapshot> available = new HashMap<>();
         Set<String> stale = new HashSet<>();
@@ -227,6 +228,7 @@ public class MarketServiceImpl implements MarketService {
             if (missing.isEmpty()) return;
             try {
                 var page = client.snapshot(index, missing);
+                // 正常响应中缺少最新价的标的保持缺失。只有允许回退的异常才会使用旧快照。
                 for (Price price : page.item()) {
                     if (price.thscode() == null || !missing.contains(price.thscode()) || price.last_price() == null) continue;
                     var snapshot = new Snapshot(price, page.timestamp(), clock.instant());

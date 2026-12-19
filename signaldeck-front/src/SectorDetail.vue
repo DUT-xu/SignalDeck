@@ -76,6 +76,7 @@ watch(period, () => loadBars())
 watch(() => props.boardError, (failed) => {
   if (failed) quoteError.value = true
 })
+// 榜单更新时同步板块快照，历史线独立按五分钟间隔补查，后台刷新时保留原图。
 watch(() => props.board, () => {
   refreshDetail()
   if (!historyRequest && Date.now() - lastHistory >= 300000) loadBars(true)

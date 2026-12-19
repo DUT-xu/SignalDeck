@@ -26,6 +26,7 @@ final class TopicImages {
             .expireAfterWrite(Duration.ofHours(12)).build();
     private final Semaphore slots = new Semaphore(4);
 
+    // 列表解析时登记可信来源。缩略图接口只接受已登记的文件名，不能由调用方指定下载地址。
     String register(String url) {
         var match = COVER.matcher(url);
         if (!match.matches()) return "";
@@ -37,6 +38,7 @@ final class TopicImages {
     byte[] get(String file, boolean featured) {
         String url = sources.getIfPresent(file);
         if (url == null || file.endsWith(".webp")) return null;
+        // 同一封面可同时出现在主栏和侧栏，缓存键必须区分宽度。
         int width = featured ? 1080 : 360;
         return images.get(width + "/" + file, key -> {
             try {
@@ -58,6 +60,7 @@ final class TopicImages {
 
     private static byte[] download(String url) throws IOException {
         var connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+        // 仅允许访问登记时校验过的地址，禁止跟随跳转到其他主机。
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(2000);
         connection.setReadTimeout(3000);
@@ -65,6 +68,7 @@ final class TopicImages {
             if (connection.getResponseCode() != 200 || connection.getContentLengthLong() > MAX_BYTES)
                 throw new IOException("封面不可用");
             try (var stream = connection.getInputStream()) {
+                // 分块传输可能没有 Content-Length，多读一个字节才能区分恰好达到上限与超限。
                 byte[] bytes = stream.readNBytes(MAX_BYTES + 1);
                 if (bytes.length > MAX_BYTES) throw new IOException("封面过大");
                 return bytes;

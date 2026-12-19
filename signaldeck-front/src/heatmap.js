@@ -10,6 +10,7 @@ export function layoutTiles(rows, width, height) {
       return
     }
     const total = sums[end] - sums[start]
+    // 分割点按累计成交额接近一半来选，左右至少各留一个板块，确保每次递归都缩小范围。
     const middle = sums[start] + total / 2
     let i = start + 1
     while (i < end - 1 && Math.abs(sums[i + 1] - middle) < Math.abs(sums[i] - middle)) i++

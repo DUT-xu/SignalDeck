@@ -1,6 +1,7 @@
 import { series } from './market.js'
 import { dailyTrend, points } from './quotes.js'
 
+// 列表和热力图共用板块状态。热力图请求只有分类，仍要显式比较页码，防止把列表的一页当成整榜。
 export function matchesSectorQuery(data, query) {
   return !!data && data.page === query.page && Object.keys(query).every((key) => data[key] === query[key])
 }

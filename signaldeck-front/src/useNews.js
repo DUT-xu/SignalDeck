@@ -18,6 +18,7 @@ export function useNews(preview, expire) {
   const more = computed(() => count.value < items.value.length || !!cursor.value)
   const sideChannel = computed(() => channel.value === 'topics' ? 'flash' : 'topics')
   const filterable = computed(() => ['moves', 'notices'].includes(channel.value))
+  // 只跟踪当前栏目支持的筛选项，避免将异动日期传给公告，或用上个栏目的股票限制快讯。
   const params = computed(() => ({
     channel: channel.value,
     ...(channel.value === 'moves' ? { date: date.value } : {}),
@@ -39,6 +40,7 @@ export function useNews(preview, expire) {
     current = request
     const query = { ...params.value }
     const first = items.value[0]
+    // 增量刷新需要首条记录的序号和时间。首屏为空或缺少定位信息时重新获取首页。
     const update = mode === 'update' && first?.seq && first.time
     const append = mode === 'more'
     if (update) Object.assign(query, { cursor: first.seq, since: first.time })
@@ -53,16 +55,19 @@ export function useNews(preview, expire) {
       const previous = update || append ? items.value : []
       items.value = mergeNews(previous, data.items, channel.value)
       if (!update) {
+        // 上游重复返回当前游标时停止翻页，避免“加载更多”反复请求同一页。
         cursor.value = data.nextCursor && data.nextCursor !== query.cursor ? data.nextCursor : ''
         truncated.value = !!data.truncated
         count.value = append ? count.value + 20 : 20
       }
+      // 这里记录列表成功刷新的本地时间，单条资讯的发布时间取 item.time。
       updated.value = Date.now()
     } catch (e) {
       if (request.signal.aborted) return
       if (e.message === 'expired') return expire()
       error.value = mode
     } finally {
+      // 被取消的旧请求也会执行 finally，只有最新请求可以结束加载状态并安排下一次轮询。
       if (current === request) {
         current = null
         busy.value = false
@@ -71,6 +76,7 @@ export function useNews(preview, expire) {
     }
   }
 
+  // 增量刷新可能把旧消息挤出可见区，优先展开已有内容，读到列表末尾再向后端翻页。
   function loadMore() {
     if (count.value < items.value.length) count.value += 20
     else if (cursor.value) load('more')

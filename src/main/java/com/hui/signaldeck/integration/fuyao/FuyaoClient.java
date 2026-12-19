@@ -196,6 +196,7 @@ public class FuyaoClient {
         return request(endpoint.path, params);
     }
 
+    // 限流冷却由行情和资讯共享，并发响应取最晚恢复时间。权限失败只暂停对应路径。
     private FuyaoFailure failure(String path, int code, HttpHeaders headers) {
         if (code == 4001) {
             long until = retryAt(headers.getFirst(HttpHeaders.RETRY_AFTER));

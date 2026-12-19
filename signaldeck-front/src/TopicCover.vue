@@ -8,6 +8,7 @@ const props = defineProps({ item: { type: Object, required: true }, featured: Bo
 // 让短语优先整体换行，长句和超长代码仍然可以在窄屏内折行。
 const phrases = computed(() => props.item.title.split(/(?<=[，、：；！？])/u))
 
+// 缩略图失败时只重试一次原图。若原图也失败，保留底图和标题，避免循环触发 error。
 function fallback(event) {
   const img = event.currentTarget
   if (img.getAttribute('src') !== props.item.cover) img.src = props.item.cover

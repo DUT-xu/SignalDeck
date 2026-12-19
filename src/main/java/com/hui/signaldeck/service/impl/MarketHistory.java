@@ -54,6 +54,7 @@ final class MarketHistory {
         return read(new Range(codes, "1d", null, today.minusDays(90), today));
     }
 
+    /** 先排除未收盘和缺收盘价的记录，再截取最近的交易日。数据不足时不补点。 */
     Map<String,List<Close>> sparklines(List<String> codes, int tradingDays) {
         var result = new HashMap<String,List<Close>>();
         for (var entry : recent(codes).entrySet()) {
@@ -127,6 +128,7 @@ final class MarketHistory {
         if (!rawData.containsKey(symbol)) throw new FuyaoFailure(3001);
         var rows = rawData.get(symbol);
         List<Bar> bars = new ArrayList<>();
+        // 个股直接使用上游指定周期的 K 线。市场指数和板块只取日线，周月线在本地聚合。
         boolean aggregate = isIndex && !"1d".equals(interval);
         if (aggregate && !rows.isEmpty()) {
             var days = reference.calendar();
@@ -142,6 +144,7 @@ final class MarketHistory {
                 // 周期归属取最后一个实际交易日，补查的数据只能参与聚合。
                 if (last.isBefore(start)) continue;
                 LocalDate through = periodEnd(first, interval);
+                // 无法取得交易日历时仍返回聚合结果，但不能确认周期完整，保守标记为 partial。
                 boolean partial = first.isBefore(earliest) || through.isAfter(end) || unfinishedDay(last)
                         || days.isEmpty() || hasGaps(bucket, first, through, days.get());
                 bars.add(combine(bucket, partial));

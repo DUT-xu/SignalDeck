@@ -3,6 +3,7 @@ import { movingAverage } from './market.js'
 // 保留完整历史计算指标，绘图时再截取最近 60 根。缺失价格用 null 断开曲线。
 export function bands(rows) {
   const mid = movingAverage(rows, 20)
+  // 布林带半宽取 20 根收盘价总体标准差的两倍，分母与均线窗口一致。
   const width = mid.map((mean, i) => {
     if (mean == null) return null
     let squares = 0
@@ -28,6 +29,7 @@ export function macd(rows) {
       signal = count ? signal + (fast - slow - signal) * 2 / 10 : 0
       count++
     }
+    // 连续 26 根后展示 DIF，再积累 9 个有效 DIF 才展示 DEA 和柱线。预热期间保留下标。
     DIF.push(count >= 26 ? fast - slow : null)
     DEA.push(count >= 34 ? signal : null)
     MACD.push(count >= 34 ? 2 * (fast - slow - signal) : null)
@@ -48,6 +50,7 @@ export function kdj(rows) {
       const window = rows.slice(i - 8, i + 1)
       const min = Math.min(...window.map(r => r.candle[2]))
       const max = Math.max(...window.map(r => r.candle[3]))
+      // 九根 K 线的最高价和最低价重合时没有可用价差，取中性值 50，避免除零。
       const rsv = max === min ? 50 : (close - min) * 100 / (max - min)
       k = (2 * k + rsv) / 3
       d = (2 * d + k) / 3

@@ -20,6 +20,7 @@ import static com.hui.signaldeck.service.impl.MarketReference.*;
 final class MarketNews {
     private final FuyaoClient client;
     private final Clock clock;
+    // 同一栏目下，历史翻页、增量刷新以及不同日期或股票的结果不能共用缓存项。
     private record Query(String channel, String cursor, String since, String date, String stock) {}
     private final Cache<Query, NewsPage> feeds = cache(256, 45);
     private final Cache<Query, NewsPage> notices = cache(128, 900);
@@ -47,6 +48,7 @@ final class MarketNews {
         if (!since.isEmpty() && !"flash".equals(channel)) throw invalid();
         if ("moves".equals(channel)) {
             LocalDate today = LocalDate.now(clock);
+            // 先把默认日期展开再生成缓存键，避免跨上海零点后命中前一天的异动。
             if (date.isEmpty()) date = today.toString();
             try {
                 if (!cursor.isEmpty() || date.length() != 10 || LocalDate.parse(date).isAfter(today)) throw invalid();
@@ -83,6 +85,7 @@ final class MarketNews {
         return "";
     }
 
+    // 仅有发布日期的公告按上海零点转换，页面只展示日期，避免把零点误作实际发布时间。
     private static Long time(String local) {
         try {
             return (local.length() == 10 ? LocalDate.parse(local).atStartOfDay()
@@ -100,11 +103,13 @@ final class MarketNews {
             if (q.cursor.isEmpty() || !q.since.matches("[0-9]{10}000")) throw invalid();
             params.put("create_time_ms", q.since);
         }
+        // 向前翻页用末条 seq，增量刷新用首条 seq 和发布时间。两种请求的返回值不能共用翻页位置。
         var data = client.news(q.since.isEmpty() ? FLASH : REFRESH, params);
         var items = new ArrayList<NewsItem>();
         String next = null;
         for (var row : rows(data)) {
             var url = link(row, "encoded_url");
+            // 文章详情使用原文路径中的 encoded_seq。提取失败仍保留列表项和摘要。
             var id = ARTICLE_ID.matcher(URI.create(url).getPath());
             next = text(row, "seq");
             String label = "";
@@ -117,6 +122,7 @@ final class MarketNews {
         return new NewsPage(items, next, false);
     }
 
+    // 正式公告的 seq 用于查询公告解读，下一页使用响应中的 next_ctime，不能取末条 seq。
     private NewsPage notices(Query q) {
         var data = client.news(NOTICES, Map.of("thscode", q.stock, "limit", 20,
                 "ctime", q.cursor.isEmpty() ? "0" : q.cursor));
@@ -129,6 +135,7 @@ final class MarketNews {
         return new NewsPage(items, items.isEmpty() ? null : text(data,"next_ctime"), false);
     }
 
+    // 专题可能置顶，保留上游顺序，并以 has_more 判断是否继续使用游标。
     private NewsPage topics(Query q) {
         var data = client.news(TOPICS, q.cursor.isEmpty() ? Map.of() : Map.of("cursor", q.cursor));
         var items = new ArrayList<NewsItem>();
@@ -169,6 +176,7 @@ final class MarketNews {
 
     NewsDetail detail(String kind, String id) {
         if (!id.matches("[a-zA-Z0-9_.~+=-]{1,160}") || id.equals(".") || id.equals("..")) throw invalid();
+        // 文章和公告各有自己的标识空间。写入缓存前还需核对上游回传的标识，避免详情串文。
         return details.get(kind + ":" + id, key -> {
             if ("article".equals(kind)) {
                 var data = client.news(ARTICLE, Map.of("encoded_seq", id, "client_type", "WEB"));

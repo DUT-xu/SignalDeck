@@ -36,6 +36,7 @@ final class MarketSectors {
         this.fresh = fresh;
     }
 
+    // 列表、热力图和详情共享分类缓存。按分类原子刷新，避免并发访问重复拉取整榜。
     private Snapshot snapshot(String tag) {
         if (!("industry".equals(tag) || "cn_concept".equals(tag))) throw invalid();
         Board board;
@@ -69,6 +70,7 @@ final class MarketSectors {
         var row = snapshot.board().rows().stream().filter(r -> symbol.equals(r.price().thscode()))
                 .findFirst().orElseThrow(() -> new FuyaoFailure(3002));
         var p = row.price();
+        // 只有昨收时保留参考点位，不能把当日涨跌与量额解释为零。
         boolean live = p.last_price() != null;
         return new Quote(symbol, row.name(), "a-share-index", p.last_price(), live ? p.price_change() : null,
                 live ? p.price_change_ratio_pct() : null, p.prev_price(), live ? p.open_price() : null,
@@ -82,6 +84,7 @@ final class MarketSectors {
                 || page < 1 || size < 1 || size > 10) throw invalid();
         var snapshot = snapshot(tag);
         var board = snapshot.board();
+        // 先确定数值方向，再将缺值排到末尾。同值按代码排序，保证同一快照跨页时顺序稳定。
         Comparator<BigDecimal> direction = "asc".equals(order) ? Comparator.naturalOrder() : Comparator.reverseOrder();
         Comparator<Row> ranking = Comparator.comparing(row -> "turnover".equals(sort)
                 ? row.price().turnover() : row.price().price_change_ratio_pct(), Comparator.nullsLast(direction));

@@ -39,6 +39,7 @@ const reading = ref(null)
 const detail = ref(null)
 const detailState = ref('')
 const original = computed(() => newsLink(reading.value?.url))
+// 全市场公告来自快讯流，选定个股后使用正式公告。两种来源的时间精度和详情接口都不同。
 const byStock = computed(() => channel.value === 'notices' && !!stock.value)
 const dated = computed(() => channel.value === 'topics' || byStock.value)
 let detailRequest
@@ -48,6 +49,7 @@ function choose(item) {
   query.value = ''
 }
 watch(channel, () => { query.value = '' })
+// 关键词变化时既要清除防抖计时器，也要取消已发出的搜索，避免旧结果覆盖新输入。
 watch(query, (value, _, cleanup) => {
   const q = value.trim()
   results.value = []
@@ -80,6 +82,7 @@ function excerpt(item) {
   if (!item.summary || item.summary.trim() === item.title.trim()) return ''
   return item.summary.replaceAll('->', ' → ')
 }
+// 先用列表摘要打开弹窗。侧栏与主栏可能来自不同频道，详情类型以被点击的条目为准。
 async function read(item, type) {
   detailRequest?.abort()
   reading.value = { ...item, type }
@@ -95,6 +98,7 @@ async function read(item, type) {
     const kind = type === 'notices' && byStock.value ? 'notice' : 'article'
     const result = await marketApi('news/detail', { kind, id: item.detailId }, request.signal)
     if (request.signal.aborted) return
+    // 公告解读可能包含 HTML，只把提取后的文本交给模板渲染。
     detail.value = { ...result, content: plainNews(result.content) }
     detailState.value = ''
   } catch (e) {

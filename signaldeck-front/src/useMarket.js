@@ -47,6 +47,7 @@ export function useMarket(user, expire) {
     codes: group.items.map(s => preview ? s.code.slice(0, 6) : s.code),
   }))
   const activeGroup = ref(0)
+  // 每组分别记住当前指数，切回分组时主图和卡片共用同一份选择。
   const selections = ref(groups.map(group => group.codes[0]))
   const indexCode = computed(() => selections.value[activeGroup.value])
   const watchCode = ref()
@@ -69,6 +70,7 @@ export function useMarket(user, expire) {
   const trends = reactive(new Map())
 
   // 各区域独立取消过时请求，避免切换标的、周期或搜索词后旧响应覆盖新结果。
+  // path 标识页面上的请求区域，endpoint 标识实际接口。quiet 仅跳过加载提示，异常仍会更新状态。
   async function load(path, params, apply, quiet = false, endpoint = path) {
     controllers.get(path)?.abort()
     const controller = new AbortController()
@@ -190,6 +192,7 @@ export function useMarket(user, expire) {
   }
   const trendCodes = computed(() => {
     if (tab.value !== '自选股') return ''
+    // 只有前复权日线能同时用于主图和列表走势。切到周月线或其他复权方式时仍需单独补日线。
     const shared = period.value === 1 && adjust.value === 'forward'
     return watched.value
       .filter((code) => visibleCodes.has(code) && !isIndex(code) && !(shared && code === selectedCode.value))
@@ -339,6 +342,7 @@ export function useMarket(user, expire) {
     const params = barQuery(selectedCode.value, period.value, adjust.value)
     if (!quiet) {
       chartStale.value = false
+      // 小图缓存只保存前复权日线。跨上海日期后即使缓存尚未过期，也要重新查询新的截止日。
       const cached = trends.get(params.code)
       if (
         params.interval === '1d' && params.adjust === 'forward' &&
@@ -423,6 +427,7 @@ export function useMarket(user, expire) {
       () => refresh(false),
       expire,
     )
+    // 资讯有自己的刷新周期，切到资讯或隐藏页面时暂停行情定时器，返回后再核对交易时段。
     function resume() {
       if (document.hidden || tab.value === '资讯') polling.pause()
       else {

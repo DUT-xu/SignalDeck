@@ -15,6 +15,7 @@ export function newsAge(ms, now) {
   return newsDay(ms)
 }
 
+// 仅对可生成缩略图的封面请求站内接口。WebP 等其他格式直接使用列表中的原图。
 export function topicImage(url, featured) {
   const name = /^https:\/\/u\.thsi\.cn\/imgsrc\/news\/([a-zA-Z0-9_-]+\.(?:jpe?g|png))$/.exec(url)
   return name ? '/api/market/news/cover?file=' + name[1] + (featured ? '&featured=true' : '') : url
@@ -22,6 +23,7 @@ export function topicImage(url, featured) {
 
 // 置顶专题保留上游顺序，其余以时间倒序展示。字符串 ID 防止长整数丢精度。
 export function mergeNews(current, incoming, channel) {
+  // 同一条消息跨页出现时，用新内容覆盖旧内容。Map 保留首次插入位置，避免专题重复或换位。
   const unique = new Map()
   for (const item of [...current, ...incoming]) {
     if (item.id) unique.set(item.id, item)
@@ -51,6 +53,7 @@ export function plainNews(html) {
   return fragment.textContent.replace(/\n{3,}/g, '\n\n').trim()
 }
 
+// 快讯全天更新。按上海工作日的盘中时段加快刷新，休市时降低频率，不依赖行情交易日历。
 export function newsDelay(now) {
   const local = new Date(now + 8 * 3600000)
   const minutes = local.getUTCHours() * 60 + local.getUTCMinutes()

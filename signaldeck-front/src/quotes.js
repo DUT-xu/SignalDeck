@@ -125,6 +125,7 @@ export function candles(history, request) {
     }))
 }
 
+// 每条小图按自身价格区间缩放，纵向振幅不能跨标的比较。全程同价时绘制水平线。
 export function points(prices) {
   const data = prices.filter(Number.isFinite)
   if (data.length < 2) return ''
