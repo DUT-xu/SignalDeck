@@ -148,7 +148,7 @@ export function useMarket(user, expire) {
   )
   const list = computed(() => watched.value.map(code => instrument(code)).filter(Boolean))
   const selectedCode = computed(() =>
-    tab.value === '资讯' ? undefined : tab.value === '行情'
+    ['资讯', 'AI洞察'].includes(tab.value) ? undefined : tab.value === '行情'
       ? indexCode.value
       : watchCode.value ?? list.value[0]?.code,
   )
@@ -427,19 +427,20 @@ export function useMarket(user, expire) {
       () => refresh(false),
       expire,
     )
-    // 资讯有自己的刷新周期，切到资讯或隐藏页面时暂停行情定时器，返回后再核对交易时段。
+    // 资讯和 AI洞察都不依赖行情轮询，返回行情页时再核对交易时段。
+    const usesQuotes = name => name === '行情' || name === '自选股'
     function resume() {
-      if (document.hidden || tab.value === '资讯') polling.pause()
+      if (document.hidden || !usesQuotes(tab.value)) polling.pause()
       else {
         syncWatch()
         polling.schedule(true)
       }
     }
     watch(tab, (next, previous) => {
-      if (next === '资讯') polling.pause()
+      if (!usesQuotes(next)) polling.pause()
       else if (!document.hidden) {
         if (next === '自选股') syncWatch()
-        if (previous === '资讯') {
+        if (!usesQuotes(previous)) {
           loadOverview(true)
           polling.schedule()
         }

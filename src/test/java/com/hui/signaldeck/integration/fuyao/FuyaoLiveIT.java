@@ -19,6 +19,16 @@ import static org.junit.jupiter.api.Assertions.*;
 @ActiveProfiles("local")
 @SpringBootTest(classes = FuyaoClient.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class FuyaoLiveIT {
+    /** 只访问行情端点，验证 AI 使用的事实摘要，无需 DeepSeek 密钥。 */
+    @Test void verifyTechnicalFacts(@Autowired FuyaoClient api) {
+        var facts = new com.hui.signaldeck.ai.TechnicalFacts(new MarketServiceImpl(api, 15)).collect("600519.SH");
+        for (String period : List.of("日线", "周线", "月线")) {
+            var data = assertInstanceOf(java.util.Map.class, facts.summary().get(period), period);
+            assertEquals(data.get("有效根数"), facts.charts().get(period).size());
+            assertTrue(data.containsKey("MA60") && data.containsKey("MACD柱"), period);
+        }
+    }
+
     @Test void verifyStockDetails(@Autowired FuyaoClient api) {
         String code = "600519.SH";
         var market = new MarketServiceImpl(api, 15);

@@ -9,7 +9,7 @@ import {
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { formatVolume, movingAverage, price, volumeColor } from './market'
-import { bands, subIndicator } from './indicators'
+import { bands, rsi, subIndicator } from './indicators'
 
 use([
   LineChart,
@@ -21,15 +21,16 @@ use([
   CanvasRenderer,
 ])
 
-const props = defineProps(['stock', 'period', 'rows', 'preview', 'dark', 'detail'])
+const props = defineProps(['stock', 'period', 'rows', 'preview', 'dark', 'detail', 'analysis'])
 const root = ref()
 const cursor = ref(null)
-const overlay = ref('MA')
-const indicator = ref('VOL')
+const overlay = defineModel('overlay', { default: 'MA' })
+const indicator = defineModel('indicator', { default: 'VOL' })
 const enabled = computed(() => props.detail && props.period > 0)
 const lower = computed(() => enabled.value ? indicator.value : 'VOL')
 const hints = { MA: '移动平均线 5 / 10 / 20 / 60', BOLL: '布林带 20 / 2',
-  VOL: '成交量', MACD: 'MACD 12 / 26 / 9', KDJ: 'KDJ 9 / 3 / 3', RSI: 'RSI 6 / 12 / 24' }
+  区间: '最近 20 根 K 线的最高价与最低价',
+  VOL: '成交量', MACD: 'MACD 12 / 26 / 9', KDJ: 'KDJ 9 / 3 / 3', RSI: props.analysis ? 'RSI 14' : 'RSI 6 / 12 / 24' }
 const visible = computed(() => enabled.value ? props.rows.slice(-60) : props.rows)
 const active = computed(() => cursor.value ?? visible.value.length - 1)
 const row = computed(() => visible.value[active.value])
@@ -42,11 +43,22 @@ function lines(data) {
 }
 const averages = computed(() => {
   if (!props.period) return []
+  if (props.analysis && overlay.value === '区间') {
+    // 只在统计窗口内画水平线，避免暗示更早的价格也受这两个价位约束。
+    const window = visible.value.slice(-20)
+    const level = value => visible.value.map((_, i) => i < visible.value.length - 20 ? null : value)
+    return lines({
+      '20期高': level(Math.max(...window.map(r => r.candle[3]))),
+      '20期低': level(Math.min(...window.map(r => r.candle[2]))),
+    })
+  }
   if (enabled.value && overlay.value === 'BOLL') return lines(bands(props.rows))
   const periods = enabled.value ? [5, 10, 20, 60] : [5, 10]
   return lines(Object.fromEntries(periods.map(n => ['MA' + n, movingAverage(props.rows, n)])))
 })
-const studies = computed(() => lines(subIndicator(props.rows, lower.value)))
+// 报告仅使用 RSI14，保留自选股页面原有的三组参数。
+const studies = computed(() => lines(props.analysis && lower.value === 'RSI'
+  ? { RSI14: rsi(props.rows, 14) } : subIndicator(props.rows, lower.value)))
 const missingStudy = computed(() => studies.value.length > 0 &&
   !studies.value.some(s => s.values.some(Number.isFinite)))
 const labels = ['开', '收', '低', '高']
@@ -85,7 +97,7 @@ function draw() {
   const volume = lower.value === 'VOL'
   const lineSeries = ({ name, values, tone }) => ({
     name, type: 'line', data: values, showSymbol: false, silent: true,
-    lineStyle: { color: css(tone), width: 1.45 },
+    lineStyle: { color: css(tone), width: 1.45, type: name.startsWith('20期') ? 'dashed' : 'solid' },
   })
   const lowerSeries = volume ? [{
     type: 'bar', name: '成交量', data: rows.map(r => r.volume),
@@ -234,7 +246,7 @@ onUnmounted(() => {
   </div>
   <div class="averages" :class="{ technical: enabled }">
     <div v-if="enabled" class="study-switch" role="group" aria-label="主图指标">
-      <button v-for="name in ['MA', 'BOLL']" :key="name" :title="hints[name]"
+      <button v-for="name in analysis && rows.length >= 20 ? ['MA', 'BOLL', '区间'] : ['MA', 'BOLL']" :key="name" :title="hints[name]"
         :aria-pressed="overlay === name" @click="overlay = name">{{ name }}</button>
     </div>
     <span v-for="ma in averages" :key="ma.name" class="line-key" :style="{ color: 'var(--' + ma.tone + ')' }">

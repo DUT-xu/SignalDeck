@@ -32,6 +32,7 @@ import { useWatchDrag } from './useWatchDrag'
 
 const Chart = defineAsyncComponent(() => import('./Chart.vue'))
 const NewsCenter = defineAsyncComponent(() => import('./NewsCenter.vue'))
+const TechnicalAnalysis = defineAsyncComponent(() => import('./TechnicalAnalysis.vue'))
 const props = defineProps(['user'])
 const emit = defineEmits(['logout', 'expired'])
 const {
@@ -123,7 +124,7 @@ function submitSearch() {
         <Brand />
         <nav aria-label="主导航">
           <button
-            v-for="name in ['行情', '自选股', '资讯']"
+            v-for="name in ['行情', '自选股', '资讯', 'AI洞察']"
             :key="name"
             :class="{ active: tab === name }"
             :aria-current="tab === name ? 'page' : undefined"
@@ -262,7 +263,8 @@ function submitSearch() {
       </div>
     </header>
     <NewsCenter v-if="tab === '资讯'" :preview="preview" @expired="emit('expired')" />
-    <main v-show="tab !== '资讯'" class="wrap">
+    <TechnicalAnalysis v-if="tab === 'AI洞察'" :preview="preview" :stocks="list" :dark="dark" @expired="emit('expired')" />
+    <main v-show="tab === '行情' || watching" class="wrap">
       <div class="summary">
         <h2 v-if="watching">
           自选股
