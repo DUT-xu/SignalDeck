@@ -73,6 +73,10 @@ public class FuyaoClient {
         return get("/api/a-share-index/catalog/ths-index-list", Map.of("tag", tag), Security.class).item();
     }
 
+    public List<Security> constituents(String code) {
+        return get("/api/a-share-index/constituents/ths-stock-list", Map.of("thscode", code), Security.class).item();
+    }
+
     public List<Security> directory(int offset, int limit) {
         return get("/api/meta/tickers/list", Map.of("asset_type", "a-share",
                 "offset", offset, "limit", limit), Security.class).item();

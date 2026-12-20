@@ -42,6 +42,16 @@ public interface TechnicalAgent {
         """)
     TokenStream analyze(@UserMessage String input);
 
+    @SystemMessage("""
+        你负责解释行业筛选结果。仅根据给出的结构化指标，用简体中文依次说明入选依据、反面风险和失效条件。
+        用三个自然段，分别以“入选依据：”“风险提示：”“观察条件：”开头，合计约一百五十至二百五十字。每段先讲含义，再举关键证据。
+        从均线、相对行业强弱、成交活跃度和回撤中选择有解释力的证据，指出相互矛盾的信号。
+        可引用MA20、MA60。引用数值时原样保留数值、正负号和单位，区分百分比与百分点。不要推算新数值、阈值或目标价。
+        不输出代码、日期、评分、排名、序号、Markdown、其他英文或额外声明。只用中文描述未来需验证的条件。
+        区分已观察事实与假设情景。不扩展新闻、基本面或资金流，不预测收益，不给交易指令，不披露模型信息。
+        """)
+    TokenStream explain(@UserMessage String facts);
+
     static TechnicalAgent create(String url, String key, String model, int tokens, int timeout) {
         var chat = OpenAiStreamingChatModel.builder()
                 .baseUrl(url).apiKey(key).modelName(model)

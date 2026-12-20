@@ -16,12 +16,20 @@ import java.util.regex.Pattern;
 import static com.hui.signaldeck.integration.fuyao.FuyaoClient.NewsEndpoint.*;
 import static com.hui.signaldeck.service.impl.MarketReference.*;
 
-/** 资讯与行情独立缓存。上游游标、文章密文标识与列表 ID 不可互换。 */
+/**
+ * 将同花顺快讯、公告、异动和专题转换为统一的资讯列表与详情。
+ * 列表按页、详情按篇缓存在当前进程内，缓存未命中时从上游加载。
+ * <p>列表 ID 用于识别列表项，detailId 用于查询正文或解读，nextCursor 用于继续翻页。
+ * 各栏目独立确定这三个字段的来源。</p>
+ */
 final class MarketNews {
     private final FuyaoClient client;
     private final Clock clock;
-    // 同一栏目下，历史翻页、增量刷新以及不同日期或股票的结果不能共用缓存项。
+
+    /** 相同查询可跨用户复用。since 区分同一游标下的历史翻页和增量刷新。 */
     private record Query(String channel, String cursor, String since, String date, String stock) {}
+
+    // 快讯和全市场公告共用 feeds，通过 channel 区分。个股正式公告单独缓存。
     private final Cache<Query, NewsPage> feeds = cache(256, 45);
     private final Cache<Query, NewsPage> notices = cache(128, 900);
     private final Cache<Query, NewsPage> moves = cache(16, 60);
@@ -31,6 +39,7 @@ final class MarketNews {
     private static final Pattern TICKER = Pattern.compile("[?&]thsHqCode=([0-9]{6})(?:&|$)");
     final TopicImages images = new TopicImages();
 
+    /** size 限制缓存条目数，seconds 从写入时开始计算，读取不会延长有效期。 */
     private static <K,V> Cache<K,V> cache(int size, int seconds) {
         return Caffeine.newBuilder().maximumSize(size).expireAfterWrite(Duration.ofSeconds(seconds)).build();
     }
@@ -40,6 +49,17 @@ final class MarketNews {
         this.clock = clock;
     }
 
+    /**
+     * 校验栏目支持的查询条件，规范化股票代码和日期后再查缓存。可选参数留空时传空字符串。
+     *
+     * @param channel flash 快讯、notices 公告、moves 异动、topics 专题
+     * @param cursor 首次查询留空。加载历史时原样传回上一页的 nextCursor，切换筛选条件时清空。
+     *               快讯增量刷新时改传当前最新一条的 seq
+     * @param since 仅用于快讯增量刷新，传入与 cursor 对应的同一条快讯的毫秒时间 time
+     * @param date 仅用于异动，格式为 yyyy-MM-dd，默认取上海当天
+     * @param rawCode 个股公告或异动的股票代码，留空查询全市场
+     * @return 当前页及后续游标。truncated 表示上游截断了结果，与是否可翻页无关
+     */
     NewsPage list(String channel, String cursor, String since, String date, String rawCode) {
         String stock = rawCode.isEmpty() ? "" : code(rawCode);
         if (index(stock) || !cursor.matches("[a-zA-Z0-9_.~+=-]{0,160}")) throw invalid();
@@ -64,6 +84,7 @@ final class MarketNews {
         };
     }
 
+    /** 空数组表示没有资讯。缺少 items 或类型异常时抛出异常，避免把上游故障缓存为空页。 */
     private static JsonNode rows(JsonNode data) {
         if (!data.path("items").isArray()) throw FuyaoFailure.unavailable();
         return data.path("items");
@@ -93,7 +114,11 @@ final class MarketNews {
         } catch (DateTimeParseException e) { return null; }
     }
 
-    // 公告栏目为全市场公告快讯，指定股票时改用正式公告接口。
+    /**
+     * 快讯和全市场公告通过 tag_id 区分，首屏均从 seq=0 开始。
+     * 历史翻页使用本页末条 seq。刷新快讯时用首条 seq 和发布时间请求新增内容，
+     * 客户端需保留刷新前的历史游标，以便继续向下加载。
+     */
     private NewsPage flash(Query q) {
         if (!q.cursor.isEmpty() && !q.cursor.matches("[0-9]{1,32}")) throw invalid();
         var params = new HashMap<String,Object>();
@@ -103,7 +128,7 @@ final class MarketNews {
             if (q.cursor.isEmpty() || !q.since.matches("[0-9]{10}000")) throw invalid();
             params.put("create_time_ms", q.since);
         }
-        // 向前翻页用末条 seq，增量刷新用首条 seq 和发布时间。两种请求的返回值不能共用翻页位置。
+        // 传入 since 时切换到增量接口，未传时查询首屏或历史页。
         var data = client.news(q.since.isEmpty() ? FLASH : REFRESH, params);
         var items = new ArrayList<NewsItem>();
         String next = null;
@@ -122,7 +147,10 @@ final class MarketNews {
         return new NewsPage(items, next, false);
     }
 
-    // 正式公告的 seq 用于查询公告解读，下一页使用响应中的 next_ctime，不能取末条 seq。
+    /**
+     * 指定股票时查询正式公告。seq 用于查询公告解读，翻页时将上游 next_ctime 作为 ctime 回传。
+     * 时间游标可能包含小数或科学计数法，按字符串传递以避免数值转换损失精度。
+     */
     private NewsPage notices(Query q) {
         var data = client.news(NOTICES, Map.of("thscode", q.stock, "limit", 20,
                 "ctime", q.cursor.isEmpty() ? "0" : q.cursor));
@@ -149,6 +177,10 @@ final class MarketNews {
         return new NewsPage(items, data.path("has_more").asBoolean() ? text(data,"next_cursor") : null, false);
     }
 
+    /**
+     * 按天查询异动，筛选 A 股后按时间倒序排列。
+     * 上游仅提供截断标记，结果不支持游标翻页。
+     */
     private NewsPage moves(Query q) {
         var params = new HashMap<String,String>();
         params.put("begin_date", q.date);
@@ -174,6 +206,13 @@ final class MarketNews {
         return new NewsPage(items, null, data.path("was_truncated").asBoolean(false));
     }
 
+    /**
+     * 使用列表项的 detailId 加载详情。
+     *
+     * @param kind article 查询快讯原文，notice 查询个股正式公告的解读
+     * @param id 快讯使用原文路径中提取的 encoded_seq，正式公告使用公告自身的 seq
+     * @return 文章正文或公告解读。上游未提供解读时，公告内容可为空字符串
+     */
     NewsDetail detail(String kind, String id) {
         if (!id.matches("[a-zA-Z0-9_.~+=-]{1,160}") || id.equals(".") || id.equals("..")) throw invalid();
         // 文章和公告各有自己的标识空间。写入缓存前还需核对上游回传的标识，避免详情串文。
@@ -186,6 +225,7 @@ final class MarketNews {
             if (!"notice".equals(kind)) throw invalid();
             var data = client.news(NOTICE, Map.of("seq", id));
             if (!id.equals(text(data,"seq"))) throw FuyaoFailure.unavailable();
+            // 普通公告与月报的解读结构不同，按摘要、月报概述、分项解读的顺序合并可用内容。
             var parts = new ArrayList<String>();
             for (var item : data.path("summary").path("items"))
                 parts.add(text(item,"title") + "\n" + text(item,"content"));

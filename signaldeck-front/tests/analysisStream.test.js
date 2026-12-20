@@ -12,6 +12,12 @@ function stream(body) {
   }), { headers: { 'Content-Type': 'text/event-stream;charset=utf-8' } })
 }
 
+test('板块解读降级时保留规则提示并正常结束', async () => {
+  const events = []
+  await readAnalysis(stream('event:fallback\ndata: 请查看评分依据和风险提示。\n\n'), (...args) => events.push(args))
+  assert.deepEqual(events, [['fallback', '请查看评分依据和风险提示。']])
+})
+
 test('SSE 按字节拆分后保留中文、换行和指标对象', async () => {
   const events = []
   await readAnalysis(stream('event:facts\r\ndata: {"日线":{}}\r\n\r\nevent:delta\ndata: "均线\\n量价"\n\nevent:done\ndata: 完成\n\n'),

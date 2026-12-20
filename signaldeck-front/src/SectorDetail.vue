@@ -7,7 +7,7 @@ import { barQuery, candles, timestamp } from './quotes'
 
 const Chart = defineAsyncComponent(() => import('./Chart.vue'))
 const props = defineProps({ item: Object, tag: String, preview: Boolean, dark: Boolean, board: Object, boardError: Boolean })
-const emit = defineEmits(['close', 'expired'])
+const emit = defineEmits(['close', 'expired', 'selection'])
 const dialog = ref()
 const period = ref(1)
 const periods = ['日K', '周K', '月K']
@@ -111,6 +111,7 @@ onUnmounted(() => {
         <span v-if="hasPrice">成交量 <b>{{ formatVolume(quote.volume) }}</b></span>
         <span v-if="hasPrice && Number.isFinite(quote.previousClose)">昨收 <b>{{ price(quote.previousClose) }}</b></span>
         <span v-if="!hasPrice">暂无最新报价</span>
+        <button v-if="tag === 'industry' && !preview" style="color:var(--blue)" @click="emit('selection', item.code)">查看板块选股 →</button>
       </div>
       <div class="detail-tools">
         <b>板块走势</b>

@@ -9,12 +9,11 @@ import com.hui.signaldeck.service.impl.WatchlistService.Change;
 import com.hui.signaldeck.service.impl.WatchlistService.View;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.ClassPathResource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.Clock;
 import java.util.*;
@@ -24,21 +23,23 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+@SpringBootTest
+@TestPropertySource("classpath:market-test.properties")
 class WatchlistServiceTest {
-    private WatchlistService service;
-    private JdbcTemplate db;
-    private MarketService market;
+    @Autowired private WatchlistService service;
+    @Autowired private JdbcTemplate db;
+    @MockitoBean private MarketService market;
 
-    @BeforeEach void setup() {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
-                + ";DB_CLOSE_DELAY=-1;MODE=MySQL;NON_KEYWORDS=USER");
-        new ResourceDatabasePopulator(new ClassPathResource("market-schema.sql")).execute(ds);
-        db = new JdbcTemplate(ds);
+    @BeforeEach void setup() throws Exception {
+        // 使用启动配置中的真实 Mapper 和事务管理器，测试数据仅写入独立 H2 内存库。
+        try (var connection = db.getDataSource().getConnection()) {
+            assertTrue(connection.getMetaData().getURL().startsWith("jdbc:h2:mem:"));
+        }
+        db.update("DELETE FROM user_watchlist");
+        db.update("DELETE FROM `user`");
         db.update("INSERT INTO `user` (id,userAccount,userPassword) VALUES (1,'one','x'),(2,'two','x')");
-        market = mock(MarketService.class);
         when(market.supportsWatchlist(anyList())).thenReturn(true);
         when(market.quotes(anyString())).thenThrow(FuyaoFailure.unavailable());
-        service = new WatchlistService(db, new TransactionTemplate(new DataSourceTransactionManager(ds)), market);
     }
 
     private Change single(View view, String code) {

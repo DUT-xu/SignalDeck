@@ -18,7 +18,7 @@ const query = defineModel('query', { required: true })
 const heatmap = defineModel('heatmap', { required: true })
 const mapLimit = ref(window.matchMedia('(max-width: 680px)').matches ? 10 : 30)
 const selected = ref(null)
-defineEmits(['retry', 'expired'])
+defineEmits(['retry', 'expired', 'selection'])
 
 const tags = { industry: '行业', cn_concept: '概念' }
 const sortable = { changePct: '涨跌幅', turnover: '成交额' }
@@ -164,6 +164,7 @@ function go(page) {
       </button>
     </div>
     <SectorDetail
+      @selection="$emit('selection', $event)"
       v-if="selected" :item="selected" :tag="query.tag" :preview="preview" :dark="dark"
       :board="data" :board-error="status === 'error'" @close="selected = null" @expired="$emit('expired')"
     />

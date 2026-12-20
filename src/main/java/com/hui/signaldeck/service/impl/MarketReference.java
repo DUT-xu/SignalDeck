@@ -48,6 +48,7 @@ final class MarketReference {
             .maximumSize(2).expireAfterWrite(Duration.ofHours(12)).build();
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private volatile Map<String,String> names = Map.of();
+    private volatile Instant directoryUpdated = Instant.MIN;
     private volatile Instant nextRefresh = Instant.MIN;
     private CompletableFuture<Void> directoryLoad = CompletableFuture.completedFuture(null);
     private volatile Instant calendarRetry = Instant.MIN;
@@ -157,6 +158,7 @@ final class MarketReference {
                     if (page.size() < size) {
                         if (next.isEmpty()) throw FuyaoFailure.unavailable();
                         names = Map.copyOf(next);
+                        directoryUpdated = clock.instant();
                         nextRefresh = clock.instant().plus(Duration.ofDays(1));
                         return;
                     }
@@ -168,6 +170,13 @@ final class MarketReference {
             }
         }, loader);
         return directoryLoad;
+    }
+
+    Map<String,String> stockDirectory() {
+        refreshDirectory().join();
+        if (names.isEmpty() || directoryUpdated.isBefore(clock.instant().minus(Duration.ofDays(1))))
+            throw FuyaoFailure.unavailable();
+        return names;
     }
 
     boolean supportsWatchlist(List<String> codes) {

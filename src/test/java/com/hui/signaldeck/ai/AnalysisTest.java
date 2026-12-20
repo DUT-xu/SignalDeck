@@ -16,6 +16,22 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 class AnalysisTest {
+    private static final com.hui.signaldeck.selection.SelectionScore.Metrics METRICS =
+            new com.hui.signaldeck.selection.SelectionScore.Metrics(59.18,55.94,52.05,52.68,
+                    32.42,25.89,.365,.99,6.02,5.79,.8);
+
+    @Test void checkEvidenceAndSafety() {
+        var validator = new SelectionNarrative(Map.of("MA20","55.94元","最大回撤","6.02%",
+                "相对行业","25.89个百分点","近20日涨跌幅","-3.00%"));
+        var policy = new AnalysisPolicy("自定义拦截词",1,1,1,1);
+        String body = SelectionNarrative.clean("**入选依据：** 收盘高于MA20（55.94元），领先行业25.89个百分点。\n风险提示：最大回撤6.02%，仍需观察。");
+        assertNull(validator.rejection(body,policy));
+        assertNull(validator.rejection(body + "近20日涨跌幅-3%。",policy));
+        assertNull(validator.rejection(body.repeat(4),policy));
+        for (String bad : List.of("回撤6.20%","回撤6.02元","相对涨幅25.89%","涨幅3%","评分为9分",
+                "满 仓 买 入","自定义拦截词","建仓","保证盈利","MA120","<script>"))
+            assertNotNull(validator.rejection(body+bad,policy),bad);
+    }
     @Test void guardBothDirections() {
         var policy = new AnalysisPolicy("测试红线", 2, 3, 4, 1);
         assertTrue(policy.blocked("测 试-红。线"));
@@ -98,7 +114,9 @@ class AnalysisTest {
             e.getResponseHeaders().add("Content-Type","text/event-stream");
             e.sendResponseHeaders(200,0);
             try (var out = e.getResponseBody()) {
-                for (String part : List.of("均线分析与观察条件，短期趋势仍需观察。", "注意风险。")) {
+                for (String part : request.get().contains("行业筛选结果")
+                        ? List.of("中期均线持续上移。", "仍需留意回撤风险。", "若跌破均线则依据减弱。")
+                        : List.of("均线分析与观察条件，短期趋势仍需观察。", "注意风险。")) {
                     out.write(("data: {\"id\":\"test\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + part + "\"}}]}\n\n").getBytes(UTF_8));
                     out.flush();
                 }
@@ -125,6 +143,32 @@ class AnalysisTest {
             assertTrue(body.contains("event:delta") && body.contains("注意风险"), body);
             assertTrue(request.get().contains("MA5") && request.get().contains("disabled") && request.get().contains("1400"));
             assertTrue(request.get().contains(TechnicalAgent.promptFor("overview")));
+            var selection = mock(com.hui.signaldeck.service.impl.IndustrySelection.class);
+            var db = mock(com.hui.signaldeck.mapper.SelectionMapper.class);
+            var pick = new com.hui.signaldeck.service.impl.IndustrySelection.Pick("600519.SH","测试",1,
+                    new com.hui.signaldeck.selection.SelectionScore(8,null,METRICS,List.of(),List.of(),List.of(),List.of()));
+            when(selection.detail("batch","600519.SH")).thenReturn(new com.hui.signaldeck.service.impl.IndustrySelection.Detail(
+                    "batch","886042.TI","2026-01-01",2,pick,List.of()));
+            var api = MockMvcBuilders.standaloneSetup(new SelectionController(selection,controller,db)).build();
+            var call = post("/selection/explain").sessionAttr(UserConstant.USER_LOGIN_STATE,User.builder().id(2L).build())
+                    .contentType("application/json").content("{\"runId\":\"batch\",\"code\":\"600519.SH\"}");
+            var answer = api.perform(call).andReturn();
+            answer.getAsyncResult(15000);
+            String output = answer.getResponse().getContentAsString(UTF_8);
+            assertTrue(output.contains("event:done") && output.contains("回撤风险"),output);
+            String cached = "中期均线持续上移。仍需留意回撤风险。若跌破均线则依据减弱。";
+            verify(db).saveText("batch","600519.SH","v2",cached);
+            when(db.cached("batch","600519.SH","v2")).thenReturn(cached);
+            request.set(null);
+            var hit = api.perform(call).andReturn();
+            hit.getAsyncResult(2000);
+            assertTrue(hit.getResponse().getContentAsString(UTF_8).contains(cached));
+            assertNull(request.get());
+            when(db.cached("batch","600519.SH","v2")).thenReturn(null);
+            doThrow(new IllegalStateException()).when(db).saveText("batch","600519.SH","v2",cached);
+            var uncached = api.perform(call).andReturn();
+            uncached.getAsyncResult(15000);
+            assertTrue(uncached.getResponse().getContentAsString(UTF_8).contains("event:done"));
         } finally {
             server.stop(0);
             controller.close();

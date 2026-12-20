@@ -70,6 +70,10 @@ final class MarketHistory {
      * 含当天的请求使用短缓存。把自然日闭区间转换为毫秒区间，查询当天时截到当前时刻。
      * 批量响应可能省略标的，须按完整代码匹配。每组再按上海交易日去重、排序。
      */
+    Map<String,List<Candle>> selectionDays(List<String> codes, LocalDate from, LocalDate to) {
+        return read(new Range(List.copyOf(codes), "1d", codes.get(0).endsWith(".TI") ? null : "forward", from, to));
+    }
+
     private Map<String,List<Candle>> read(Range range) {
         boolean current = range.to().equals(LocalDate.now(clock));
         return (current ? live : past).get(range, r -> {

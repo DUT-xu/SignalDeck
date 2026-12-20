@@ -38,7 +38,7 @@ export async function readAnalysis(response, receive) {
           receive('delta', prefix)
         }
         receive(event, ['facts', 'charts', 'delta'].includes(event) ? JSON.parse(data) : data)
-        if (['done', 'failure', 'unsupported'].includes(event)) return
+        if (['done', 'failure', 'unsupported', 'fallback'].includes(event)) return
       }
     }
   } finally {

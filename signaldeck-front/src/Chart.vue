@@ -21,7 +21,7 @@ use([
   CanvasRenderer,
 ])
 
-const props = defineProps(['stock', 'period', 'rows', 'preview', 'dark', 'detail', 'analysis'])
+const props = defineProps(['stock', 'period', 'rows', 'preview', 'dark', 'detail', 'analysis', 'selection'])
 const root = ref()
 const cursor = ref(null)
 const overlay = defineModel('overlay', { default: 'MA' })
@@ -53,7 +53,7 @@ const averages = computed(() => {
     })
   }
   if (enabled.value && overlay.value === 'BOLL') return lines(bands(props.rows))
-  const periods = enabled.value ? [5, 10, 20, 60] : [5, 10]
+  const periods = props.selection ? [20] : enabled.value ? [5, 10, 20, 60] : [5, 10]
   return lines(Object.fromEntries(periods.map(n => ['MA' + n, movingAverage(props.rows, n)])))
 })
 // 报告仅使用 RSI14，保留自选股页面原有的三组参数。

@@ -5,8 +5,10 @@ import cn.hutool.crypto.digest.DigestUtil;
 import com.hui.signaldeck.exception.BusinessException;
 import com.hui.signaldeck.exception.ErrorCode;
 import com.hui.signaldeck.integration.fuyao.FuyaoFailure;
+import com.hui.signaldeck.mapper.UserMapper;
+import com.hui.signaldeck.mapper.UserWatchlistMapper;
+import com.hui.signaldeck.model.entity.UserWatchlist;
 import com.hui.signaldeck.service.MarketService;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -20,12 +22,15 @@ import static com.hui.signaldeck.service.impl.MarketReference.*;
 @Service
 public class WatchlistService {
     private static final int LIMIT = 100;
-    private final JdbcTemplate db;
+    private final UserMapper users;
+    private final UserWatchlistMapper watchlist;
     private final TransactionTemplate transaction;
     private final MarketService market;
 
-    public WatchlistService(JdbcTemplate db, TransactionTemplate transaction, MarketService market) {
-        this.db = db;
+    public WatchlistService(UserMapper users, UserWatchlistMapper watchlist,
+                            TransactionTemplate transaction, MarketService market) {
+        this.users = users;
+        this.watchlist = watchlist;
         this.transaction = transaction;
         this.market = market;
     }
@@ -36,15 +41,12 @@ public class WatchlistService {
     public record Change(String version, String thscode, List<String> codes, Boolean pinned, String remark) {}
 
     public View list(long user) {
-        var items = db.query("""
-                SELECT thscode, assetType, sortOrder, isPinned, followPrice, followTime, remark
-                FROM user_watchlist WHERE userId=? AND isDelete=0
-                ORDER BY isPinned DESC, sortOrder, id
-                """, (rs, i) -> new Item(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getBoolean(4),
-                rs.getBigDecimal(5), rs.getTimestamp(6).toLocalDateTime(), rs.getString(7)), user);
+        var items = watchlist.listActive(user).stream()
+                .map(row -> new Item(row.getThscode(), row.getAssetType(), row.getSortOrder(), row.getIsPinned(),
+                        row.getFollowPrice(), row.getFollowTime(), row.getRemark()))
+                .toList();
         // 已清空过的账号仍有历史，其他设备的旧 localStorage 不应重新填满列表。
-        boolean initialized = !items.isEmpty() || !db.queryForList(
-                "SELECT 1 FROM user_watchlist WHERE userId=? LIMIT 1", Integer.class, user).isEmpty();
+        boolean initialized = !items.isEmpty() || watchlist.hasHistory(user);
         String version = DigestUtil.sha256Hex(user + ":" + initialized + ":" + items);
         return new View(Long.toString(user), initialized, version, items);
     }
@@ -82,8 +84,7 @@ public class WatchlistService {
         }
         final BigDecimal followPrice = price;
         return transaction.execute(status -> {
-            if (db.queryForList("SELECT id FROM `user` WHERE id=? AND isDelete=0 FOR UPDATE",
-                    Long.class, user).isEmpty()) throw new BusinessException(ErrorCode.NOT_LOGIN_ERROR);
+            if (users.lockActiveUser(user) == null) throw new BusinessException(ErrorCode.NOT_LOGIN_ERROR);
             View current = list(user);
             if (importing && current.initialized()) return current;
             var items = current.items();
@@ -99,17 +100,11 @@ public class WatchlistService {
                     }
                 }
                 case "add" -> add(user, symbol, items, followPrice);
-                case "remove" -> db.update("""
-                        UPDATE user_watchlist SET isDelete=1, slotNo=NULL, isPinned=0
-                        WHERE userId=? AND thscode=? AND isDelete=0
-                        """, user, symbol);
+                case "remove" -> watchlist.cancel(user, symbol);
                 case "edit" -> {
                     if (!present || change.pinned() == null || change.remark() == null
                             || change.remark().length() > 500) throw invalidChange();
-                    db.update("""
-                            UPDATE user_watchlist SET isPinned=?, remark=?
-                            WHERE userId=? AND thscode=? AND isDelete=0
-                            """, change.pinned(), change.remark().strip(), user, symbol);
+                    watchlist.edit(user, symbol, change.pinned(), change.remark().strip());
                 }
                 case "sort" -> sort(user, items, batch);
                 default -> throw invalidChange();
@@ -136,37 +131,35 @@ public class WatchlistService {
     private void add(long user, String symbol, List<Item> items, BigDecimal price) {
         if (items.size() >= LIMIT) throw new BusinessException(40901, "自选股已满");
         var slots = new BitSet(LIMIT + 1);
-        db.queryForList("SELECT slotNo FROM user_watchlist WHERE userId=? AND isDelete=0",
-                Integer.class, user).forEach(slots::set);
+        watchlist.occupiedSlots(user).forEach(slots::set);
         int slot = slots.nextClearBit(1);
         int order = items.stream().mapToInt(Item::sortOrder).max().orElse(0) + 1;
         // 误点取消后可恢复原备注。加入时间和价格按本次关注重新记录。
-        int restored = db.update("""
-                UPDATE user_watchlist SET isDelete=0, slotNo=?, sortOrder=?, followPrice=?,
-                       followTime=CURRENT_TIMESTAMP(3), isPinned=0
-                WHERE userId=? AND thscode=? AND isDelete=1
-                """, slot, order, price, user, symbol);
+        int restored = watchlist.restore(user, symbol, slot, order, price);
         if (restored == 0) insert(user, symbol, slot, order, price);
     }
 
     private void insert(long user, String symbol, int slot, int order, BigDecimal price) {
-        db.update("""
-                INSERT INTO user_watchlist (id,userId,thscode,assetType,slotNo,sortOrder,followPrice)
-                VALUES (?,?,?,?,?,?,?)
-                """, IdUtil.getSnowflakeNextId(), user, symbol, index(symbol) ? "a-share-index" : "a-share",
-                slot, order, price);
+        var row = new UserWatchlist();
+        row.setId(IdUtil.getSnowflakeNextId());
+        row.setUserId(user);
+        row.setThscode(symbol);
+        row.setAssetType(index(symbol) ? "a-share-index" : "a-share");
+        row.setSlotNo(slot);
+        row.setSortOrder(order);
+        row.setFollowPrice(price);
+        // 省略空字段，让数据库生成毫秒级加入时间并应用默认状态。
+        watchlist.insertSelective(row);
     }
 
     private void sort(long user, List<Item> items, List<String> order) {
         var remaining = new HashMap<String, Boolean>();
         items.forEach(i -> remaining.put(i.thscode(), i.pinned()));
         if (items.size() != order.size()) throw invalidChange();
-        var updates = new ArrayList<Object[]>();
         for (int i = 0; i < order.size(); i++) {
             String symbol = order.get(i);
             if (!Objects.equals(remaining.remove(symbol), items.get(i).pinned())) throw invalidChange();
-            updates.add(new Object[]{i + 1, user, symbol});
         }
-        db.batchUpdate("UPDATE user_watchlist SET sortOrder=? WHERE userId=? AND thscode=? AND isDelete=0", updates);
+        watchlist.reorder(user, order);
     }
 }

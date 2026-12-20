@@ -33,6 +33,21 @@ import { useWatchDrag } from './useWatchDrag'
 const Chart = defineAsyncComponent(() => import('./Chart.vue'))
 const NewsCenter = defineAsyncComponent(() => import('./NewsCenter.vue'))
 const TechnicalAnalysis = defineAsyncComponent(() => import('./TechnicalAnalysis.vue'))
+const IndustrySelection = defineAsyncComponent(() => import('./IndustrySelection.vue'))
+const insight = ref('个股分析')
+const industry = ref('')
+const analysisTarget = ref(null)
+function openIndustry(code) {
+  industry.value = code
+  insight.value = '板块选股'
+  switchTab('AI洞察')
+  window.scrollTo(0, 0)
+}
+function analyzePick(stock) {
+  analysisTarget.value = { code: stock.code, name: stock.name, industry: stock.industry }
+  insight.value = '个股分析'
+  window.scrollTo(0, 0)
+}
 const props = defineProps(['user'])
 const emit = defineEmits(['logout', 'expired'])
 const {
@@ -62,6 +77,8 @@ const {
   activeGroup,
   chartRows,
   chartStale,
+  addToWatchlist,
+  rememberName,
   toggle,
   select,
   refresh,
@@ -263,7 +280,18 @@ function submitSearch() {
       </div>
     </header>
     <NewsCenter v-if="tab === '资讯'" :preview="preview" @expired="emit('expired')" />
-    <TechnicalAnalysis v-if="tab === 'AI洞察'" :preview="preview" :stocks="list" :dark="dark" @expired="emit('expired')" />
+    <div v-if="tab === 'AI洞察'" class="wrap insight-switch" role="group" aria-label="洞察类型">
+      <button v-for="item in ['个股分析','板块选股']" :key="item" :aria-pressed="insight === item"
+        @click="insight = item">{{ item }}</button>
+    </div>
+    <IndustrySelection v-if="tab === 'AI洞察' && insight === '板块选股'" v-model:industry="industry"
+      :preview="preview" :stocks="list" :dark="dark" :add-to-watchlist="addToWatchlist"
+      :watch-locked="watchLocked" :watch-full="watchFull" :watch-error="watchError"
+      @retry-watch="syncWatch()" @expired="emit('expired')" @analyze="analyzePick" />
+    <TechnicalAnalysis v-else-if="tab === 'AI洞察'" :initial-stock="analysisTarget" :preview="preview" :stocks="list" :dark="dark"
+      @stock-name="rememberName"
+      :add-to-watchlist="addToWatchlist" :watch-locked="watchLocked" :watch-full="watchFull"
+      :watch-error="watchError" @retry-watch="syncWatch()" @expired="emit('expired')" />
     <main v-show="tab === '行情' || watching" class="wrap">
       <div class="summary">
         <h2 v-if="watching">
@@ -524,6 +552,7 @@ function submitSearch() {
         :status="status.sectors"
         :preview="preview"
         @retry="loadSectors"
+        @selection="openIndustry"
       />
     </main>
     <dialog ref="editor" class="watch-editor" aria-labelledby="edit-title" @click.stop @close="draft = null">

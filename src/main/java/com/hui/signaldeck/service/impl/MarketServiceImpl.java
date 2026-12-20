@@ -20,6 +20,9 @@ import static com.hui.signaldeck.service.impl.MarketReference.*;
 /** 按个股和指数分别批量查询，再按调用方的代码顺序合并结果。共享缓存只保存行情数据。 */
 @Service
 public class MarketServiceImpl implements MarketService {
+    MarketReference reference() { return reference; }
+    MarketHistory history() { return history; }
+
     private final FuyaoClient client;
     private final MarketReference reference;
     private final MarketHistory history;

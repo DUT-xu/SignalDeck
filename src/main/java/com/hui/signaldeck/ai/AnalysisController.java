@@ -14,8 +14,10 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.concurrent.*;
 
+@lombok.extern.slf4j.Slf4j
 @RestController
 @RequestMapping("/ai")
 public class AnalysisController {
@@ -64,19 +66,45 @@ public class AnalysisController {
             return reject(stream, "unsupported", "请从预设的技术分析方向中选择。");
         if (policy.blocked(question)) return reject(stream, "该分析方向暂不可用，请选择其他方向。");
         if (agent == null) return reject(stream, "技术分析服务暂未启用，请联系管理员。");
-        long id = user.getId();
-        if (!policy.acquire(id, System.currentTimeMillis()))
+        return launch(user.getId(),stream,s -> s.start(request.code(),question), () -> {});
+    }
+
+    private SseEmitter launch(long id, SseEmitter stream, Consumer<Session> work, Runnable cleanup) {
+        if (!policy.acquire(id, System.currentTimeMillis())) {
+            cleanup.run();
             return reject(stream, "请求较多或已达到分析额度，请稍后再试。");
-        var session = new Session(id, stream);
+        }
+        var session = new Session(id, stream, cleanup);
         stream.onCompletion(session::cancel);
         stream.onTimeout(session::cancel);
         stream.onError(error -> session.cancel());
         try {
-            session.task = workers.submit(() -> session.start(request.code(), question));
+            session.task = workers.submit(() -> work.accept(session));
         } catch (RejectedExecutionException e) {
             session.finish("failure", "服务繁忙，请稍后再试。");
         }
         return stream;
+    }
+
+    private final java.util.Set<String> explaining = ConcurrentHashMap.newKeySet();
+
+    private static final String UNAVAILABLE = "AI 解读暂时不可用，请稍后重试。";
+
+    SseEmitter explain(long user, String key, SelectionNarrative facts, String cached, Consumer<String> save) {
+        var stream = new SseEmitter(timeout * 1000L);
+        if (cached != null && facts.rejection(cached,policy) == null) {
+            try {
+                stream.send(SseEmitter.event().name("delta").data(JSON.writeValueAsBytes(cached), UTF8_TEXT));
+            } catch (IOException ex) { stream.completeWithError(ex); return stream; }
+            return reject(stream,"done","完成");
+        }
+        String input = JSON.writeValueAsString(facts.facts());
+        if (agent == null || policy.blocked(input)) {
+            log.warn("选股解读未调用 key={} reason={}",key, agent == null ? "disabled" : "input_blocked");
+            return reject(stream,"fallback",UNAVAILABLE);
+        }
+        if (!explaining.add(key)) return reject(stream,"failure","解读正在生成，请稍后查看。");
+        return launch(user,stream,s -> s.explain(key,input,facts,save), () -> explaining.remove(key));
     }
 
     private static SseEmitter reject(SseEmitter stream, String message) {
@@ -103,7 +131,53 @@ public class AnalysisController {
         volatile boolean closed;
         boolean received;
 
-        Session(long id, SseEmitter stream) { this.id = id; this.stream = stream; }
+        final Runnable cleanup;
+        Session(long id, SseEmitter stream, Runnable cleanup) {
+            this.id = id;
+            this.stream = stream;
+            this.cleanup = cleanup;
+        }
+
+        // 公共解读必须整段校验后才能展示和缓存，防止先输出错误评分再撤回。
+        void explain(String key, String input, SelectionNarrative narrative, Consumer<String> save) {
+            send("status","正在核对入选依据和风险…");
+            if (closed) return;
+            try {
+                agent.explain(input)
+                    .onPartialResponseWithContext((part,ctx) -> {
+                        synchronized (this) {
+                            if (closed) ctx.streamingHandle().cancel();
+                            else handle = ctx.streamingHandle();
+                        }
+                    })
+                    .onCompleteResponse(response -> {
+                        synchronized (this) {
+                            if (closed) return;
+                            String value = SelectionNarrative.clean(response.aiMessage() == null ? null : response.aiMessage().text());
+                            String reason = response.finishReason() == FinishReason.STOP
+                                    ? narrative.rejection(value,policy) : "finish_" + response.finishReason();
+                            if (reason != null) {
+                                log.warn("选股解读未展示 key={} reason={} length={}",key,reason,value.length());
+                                finish("fallback",UNAVAILABLE);
+                                return;
+                            }
+                            try { save.accept(value); }
+                            catch (RuntimeException ex) {
+                                // 缓存失败不丢弃已通过检查的解读，不重复消耗模型额度。
+                                log.warn("选股解读缓存写入失败 key={} type={}",key,ex.getClass().getSimpleName());
+                            }
+                            for (String sentence : value.split("(?<=。)")) send("delta", JSON.writeValueAsString(sentence));
+                            finish("done","完成");
+                        }
+                    })
+                    .onError(error -> modelFailure(key,error)).start();
+            } catch (RuntimeException ex) { modelFailure(key,ex); }
+        }
+
+        void modelFailure(String key, Throwable error) {
+            log.warn("选股解读请求失败 key={} type={}",key,error.getClass().getSimpleName());
+            finish("fallback",UNAVAILABLE);
+        }
 
         void start(String code, String question) {
             try {
@@ -160,6 +234,7 @@ public class AnalysisController {
             if (closed) return;
             closed = true;
             policy.release(id);
+            cleanup.run();
             stream.complete();
             if (!"done".equals(event) && handle != null) handle.cancel();
         }
@@ -168,6 +243,7 @@ public class AnalysisController {
             if (closed) return;
             closed = true;
             policy.release(id);
+            cleanup.run();
             if (task != null) task.cancel(true);
             if (handle != null) handle.cancel();
         }

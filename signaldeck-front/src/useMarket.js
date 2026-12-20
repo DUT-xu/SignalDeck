@@ -147,6 +147,15 @@ export function useMarket(user, expire) {
     groups[activeGroup.value].codes.map(code => instrument(code, OVERVIEW_DAYS)),
   )
   const list = computed(() => watched.value.map(code => instrument(code)).filter(Boolean))
+  function rememberName(code, name) {
+    if (watched.value.includes(code)) names[code] = name
+  }
+  // AI 洞察页独立搜索股票，加入时同步名称，避免切换到自选股前只显示代码。
+  function addToWatchlist(stock) {
+    if (watchlist.watchLocked.value || watchlist.watchFull.value || watched.value.includes(stock.code)) return false
+    names[stock.code] = stock.name
+    return watchlist.toggle(stock)
+  }
   const selectedCode = computed(() =>
     ['资讯', 'AI洞察'].includes(tab.value) ? undefined : tab.value === '行情'
       ? indexCode.value
@@ -514,6 +523,8 @@ export function useMarket(user, expire) {
     tab,
     switchTab,
     ...watchlist,
+    rememberName,
+    addToWatchlist,
     vTrendRow,
     selected,
     valuation,

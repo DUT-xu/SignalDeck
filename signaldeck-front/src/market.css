@@ -56,6 +56,9 @@
   border-bottom: 1px solid var(--border);
 }
 .market .wrap { width: min(94%, 1440px); margin: auto }
+.insight-switch { display: flex; gap: 28px; font-size: 18px; color: var(--muted) }
+.insight-switch button { padding: 22px 0 13px; border-bottom: 3px solid transparent }
+.insight-switch button[aria-pressed=true] { color: var(--ink); font-weight: 700; border-color: var(--blue) }
 .bar, .profile, .search, .market nav, .summary, .summary-actions, .indices button,
 .top, .quote-title, .tabs, .periods, .market h2, .market h3, .result,
 .readout, .averages, .chart-meta {
@@ -348,6 +351,18 @@
 .dark .board-badge[data-board="创"] { color: #ffba70 }
 .dark .board-badge[data-board="科"] { color: #c8a8ff }
 .dark .board-badge[data-board="北"] { color: #64dcd4 }
+.market .sector-label {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .stock-label .industry {
   width: fit-content;
   max-width: 100%;

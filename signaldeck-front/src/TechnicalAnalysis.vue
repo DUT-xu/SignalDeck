@@ -2,17 +2,22 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   Search, ArrowRight, Square, FileChartColumn, Crosshair, ChevronLeft, ChevronRight,
-  ChartCandlestick, Activity, ChartNoAxesColumn, X, LockKeyhole, Compass,
+  ChartCandlestick, Activity, ChartNoAxesColumn, X, LockKeyhole, Compass, Star, LoaderCircle,
 } from 'lucide-vue-next'
 import { marketApi } from './api'
+import { resolveStockNames } from './stockNames'
 import { isIndex, instruments } from './quotes'
 import { readAnalysis } from './analysisStream'
 import AnalysisFacts from './AnalysisFacts.vue'
 import AnalysisReport from './AnalysisReport.vue'
 import AnalysisIllustration from './AnalysisIllustration.vue'
 
-const props = defineProps({ stocks: Array, preview: Boolean, dark: Boolean })
-const emit = defineEmits(['expired'])
+const props = defineProps({
+  initialStock: Object,
+  stocks: Array, preview: Boolean, dark: Boolean,
+  addToWatchlist: Function, watchLocked: Boolean, watchFull: Boolean, watchError: String,
+})
+const emit = defineEmits(['expired', 'retry-watch', 'stock-name'])
 const presets = [
   { id: 'overview', label: '综合研判', title: '多周期技术分析', topic: '不同周期的趋势是否一致？',
     description: '结合日、周、月线的均线、动能和成交量，说明支持与反对当前判断的证据，以及接下来要验证的信号。' },
@@ -26,7 +31,7 @@ const presets = [
 const query = ref('')
 const results = ref([])
 const hint = ref('')
-const selected = ref(null)
+const selected = ref(props.initialStock ?? null)
 const focus = ref(presets[0])
 const unsupported = ref(false)
 const startButton = ref()
@@ -37,10 +42,62 @@ const busy = ref(false)
 const status = ref('')
 const error = ref('')
 const choices = computed(() => props.stocks.filter(s => s.industry !== '指数' && !isIndex(s.code)))
+const saved = computed(() => choices.value.some(stock => stock.code === selected.value?.code))
+const adding = ref('')
+const failedCode = ref('')
 const pageSize = 9
 const page = ref(1)
 const pages = computed(() => Math.ceil(choices.value.length / pageSize))
 const pageStocks = computed(() => choices.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const selectedName = computed(() => {
+  const stock = selected.value
+  if (!stock || stock.name !== stock.code) return stock?.name
+  return choices.value.find(s => s.code === stock.code)?.name || stock.code
+})
+// 只监听代码，名称逐条补齐时不打断同一页的其他请求。
+const pageCodes = computed(() => pageStocks.value.map(s => s.code).join(','))
+watch(pageCodes, async (_, previous, cleanup) => {
+  if (props.preview) return
+  const codes = pageStocks.value.filter(s => !s.name || s.name === s.code).map(s => s.code)
+  if (!codes.length) return
+  const ctrl = new AbortController()
+  cleanup(() => ctrl.abort())
+  try {
+    await resolveStockNames(codes, ctrl.signal, (code, name) => emit('stock-name', code, name))
+  } catch (error) {
+    if (!ctrl.signal.aborted && error.message === 'expired') emit('expired')
+  }
+}, { immediate: true })
+const industryNames = ref({})
+const loadingIndustries = ref(false)
+const industryOf = stock => stock?.industry || industryNames.value[stock?.code] || ''
+const selectedIndustry = computed(() => industryOf(selected.value))
+
+// 只补查当前页或搜索结果中缺少行业的股票。切换标的后丢弃过期请求。
+const visibleCodes = computed(() => {
+  const visible = !selected.value && query.value.trim() ? results.value : pageStocks.value
+  return [...new Set([selected.value, ...visible].filter(s => s && !s.industry).map(s => s.code))].join(',')
+})
+watch(visibleCodes, async (value, _, cleanup) => {
+  loadingIndustries.value = false
+  if (props.preview || !value) return
+  const codes = value.split(',').filter(code => !(code in industryNames.value)).join(',')
+  if (!codes) return
+  const ctrl = new AbortController()
+  cleanup(() => ctrl.abort())
+  loadingIndustries.value = true
+  try {
+    const data = await marketApi('industries', { codes }, ctrl.signal)
+    if (ctrl.signal.aborted) return
+    for (const [code, names] of Object.entries(data)) {
+      if (Array.isArray(names)) industryNames.value[code] = names.join('、')
+    }
+  } catch (e) {
+    if (!ctrl.signal.aborted && e.message === 'expired') emit('expired')
+  } finally {
+    if (!ctrl.signal.aborted) loadingIndustries.value = false
+  }
+}, { immediate: true })
 watch(pages, count => { page.value = Math.max(1, Math.min(page.value, count)) })
 const stockInput = ref()
 let request, timer, queue = '', finished = false
@@ -57,8 +114,8 @@ watch(query, (text, _, cleanup) => {
       const stocks = props.preview ? instruments.filter(s => (s.name + s.code).includes(q))
         : await marketApi('search', { q, limit: 12 }, ctrl.signal)
       if (ctrl.signal.aborted) return
-      results.value = stocks.map(s => ({ code: s.thscode || s.code, name: s.name }))
-        .filter(s => !isIndex(s.code))
+      results.value = stocks.filter(s => !isIndex(s.thscode || s.code))
+        .map(s => ({ code: props.preview ? s.code.slice(0, 6) : s.thscode || s.code, name: s.name }))
       hint.value = results.value.length ? '' : '没有找到匹配的 A 股'
     } catch (e) {
       if (ctrl.signal.aborted) return
@@ -71,9 +128,25 @@ watch(query, (text, _, cleanup) => {
 
 function choose(stock) {
   if (busy.value) return
+  failedCode.value = ''
   selected.value = stock
   query.value = ''
   resetReport()
+}
+async function addSelected() {
+  const stock = selected.value
+  if (!stock || adding.value || saved.value || props.watchLocked || props.watchFull) return
+  adding.value = stock.code
+  failedCode.value = ''
+  try {
+    const success = await props.addToWatchlist(stock)
+    if (selected.value?.code !== stock.code) return
+    if (!success) failedCode.value = stock.code
+    const index = choices.value.findIndex(item => item.code === stock.code)
+    if (index >= 0) page.value = Math.floor(index / pageSize) + 1
+  } finally {
+    adding.value = ''
+  }
 }
 function selectFocus(item) {
   if (busy.value || (focus.value.id === item.id && !unsupported.value)) return
@@ -166,8 +239,17 @@ async function analyze() {
           <small>沪 · 深 · 北</small>
         </div>
         <div v-if="selected" class="chosen">
-          <strong>{{ selected.name }}</strong><small>{{ selected.code }}</small>
-          <button :disabled="busy" aria-label="更换股票" @click="choose(null); $nextTick(() => stockInput?.focus())"><X :size="17" /></button>
+          <div class="stock-identity">
+            <strong :title="selectedName">{{ selectedName }}</strong><small v-if="selectedName !== selected.code">{{ selected.code }}</small>
+            <small class="chosen-sector" :title="selectedIndustry">所属行业 · {{ selectedIndustry || (loadingIndustries ? '加载中…' : '暂无数据') }}</small>
+          </div>
+          <button class="watch-add" :class="{ saved }" :disabled="saved || watchLocked || watchFull || !!adding"
+            :aria-busy="adding === selected.code" aria-live="polite" @click="addSelected">
+            <LoaderCircle v-if="adding === selected.code" class="saving" :size="15" />
+            <Star v-else :size="15" :fill="saved ? 'currentColor' : 'none'" />
+            {{ saved ? '已自选' : adding === selected.code ? '加入中' : watchFull ? '自选已满' : '加入自选' }}
+          </button>
+          <button class="clear-stock" :disabled="busy" aria-label="更换股票" @click="choose(null); $nextTick(() => stockInput?.focus())"><X :size="17" /></button>
         </div>
         <div v-else class="lookup" @click="stockInput.focus()">
           <Search :size="18" /><input ref="stockInput" v-model="query" maxlength="40" placeholder="搜索 A 股名称或代码"
@@ -176,7 +258,9 @@ async function analyze() {
         </div>
         <div v-if="!selected && query.trim()" class="results">
           <small v-if="hint">{{ hint }}</small>
-          <button v-for="s in results" :key="s.code" @click="choose(s)">{{ s.name }} <small>{{ s.code }}</small></button>
+          <button v-for="s in results" :key="s.code" @click="choose(s)">
+            {{ s.name }} <span v-if="industryOf(s)" class="sector-label">{{ industryOf(s) }}</span><small>{{ s.code }}</small>
+          </button>
         </div>
         <div v-else-if="choices.length" class="shortcuts">
           <div class="watch-head">
@@ -188,11 +272,17 @@ async function analyze() {
             </div>
           </div>
           <div class="stocks" :class="{ paged: pages > 1 }">
-            <button v-for="s in pageStocks" :key="s.code" :title="s.name + ' ' + s.code"
+            <button v-for="s in pageStocks" :key="s.code" :title="[s.name, s.code, industryOf(s)].filter(Boolean).join(' · ')"
               :disabled="busy" :aria-pressed="s.code === selected?.code"
-              @click="s.code !== selected?.code && choose(s)">{{ s.name }}</button>
+              @click="s.code !== selected?.code && choose(s)">
+              <span>{{ s.name }}</span><small>{{ industryOf(s) || '—' }}</small>
+            </button>
           </div>
         </div>
+        <p v-if="selected && !saved && watchError && (watchLocked || failedCode === selected.code)"
+          class="watch-feedback" role="alert">
+          {{ watchError }} <button v-if="watchLocked" @click="emit('retry-watch')">重新同步</button>
+        </p>
         <h3 class="focus-title">关注重点</h3>
         <div class="presets">
           <button v-for="item in presets" :key="item.id" :aria-pressed="focus.id === item.id"
@@ -217,12 +307,12 @@ async function analyze() {
             {{ status || (selected ? '待分析' : '待选股') }}
           </small>
         </div>
-        <AnalysisFacts v-if="facts" :facts="facts" />
+        <AnalysisFacts v-if="facts" :facts="facts" :industry="selectedIndustry" />
         <p v-if="error" class="failure" role="alert">{{ error }}</p>
         <div v-else-if="unsupported" class="intro guidance">
           <span class="compass"><Compass :size="28" /></span>
           <strong>请选择技术分析方向</strong>
-          <p>当前仅支持个股技术面分析。为{{ selected.name }}选择一个问题，再点击「开始分析」。</p>
+          <p>当前仅支持个股技术面分析。为{{ selectedName }}选择一个问题，再点击「开始分析」。</p>
           <div class="suggestions">
             <button v-for="item in presets" :key="item.id"
               @click="selectFocus(item); $nextTick(() => startButton?.focus())">
@@ -234,7 +324,7 @@ async function analyze() {
           :facts="facts" :charts="charts" :dark="dark" :focus="focus.id" />
         <div v-else class="intro">
           <AnalysisIllustration />
-          <strong><template v-if="selected">{{ selected.name }} · </template>{{ focus.title }}</strong>
+          <strong><template v-if="selected">{{ selectedName }} · </template>{{ focus.title }}</strong>
           <p v-if="!selected">搜索股票或从自选股中选择，查看日线、周线和月线的信号。</p>
           <p v-else>{{ preview ? '登录后即可生成报告。' : '确认关注重点后，即可生成报告。' }}</p>
           <div class="scope">
@@ -286,10 +376,32 @@ async function analyze() {
 }
 .lookup input { min-width: 0; flex: 1; outline: none; color: var(--ink) }
 .lookup input::placeholder { color: var(--muted) }
-.chosen button { margin-left: auto }
-.chosen { background: var(--soft); color: var(--blue) }
+.chosen { background: var(--soft); color: var(--blue); padding: 10px 8px 10px 13px; gap: 6px }
+.stock-identity { flex: 1; min-width: 0; display: grid; gap: 3px }
+.stock-identity strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px }
+.stock-identity small { font-size: 12px }
+.watch-add, .clear-stock { display: inline-flex; align-items: center; justify-content: center; flex: none }
+.watch-add {
+  background: var(--surface); border: 1px solid color-mix(in srgb, var(--blue) 26%, var(--surface));
+  border-radius: 8px; min-width: 94px; min-height: 34px; gap: 5px; font-size: 13px; font-weight: 600;
+}
+.watch-add:enabled:hover { background: #2056dc; color: white }
+.watch-add:disabled { cursor: default }
+.watch-add.saved { opacity: 1; color: var(--ink); border-color: var(--border) }
+.watch-add.saved svg { color: #eda923 }
+.clear-stock { color: var(--muted); height: 32px; width: 28px; border-radius: 6px }
+.clear-stock:enabled:hover { background: var(--surface); color: var(--blue) }
+.watch-feedback { color: var(--warning); font-size: 13px; line-height: 1.6; margin: 10px 0 0 }
+.watch-feedback button { color: var(--blue) }
+@media (prefers-reduced-motion: no-preference) {
+  .saving { animation: watch-spin 1s linear infinite }
+}
+@keyframes watch-spin { to { transform: rotate(360deg) } }
 .results { max-height: 220px; overflow: auto; padding: 10px 0 }
-.results button { display: flex; justify-content: space-between; width: 100%; padding: 10px 6px }
+.results button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 6px }
+.results button small { margin-left: auto; flex: none }
+.results .sector-label { max-width: 38%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.chosen-sector { overflow-wrap: anywhere }
 .results button:hover { background: var(--soft) }
 .shortcuts { margin-top: 14px }
 .watch-head { min-height: 24px; margin-bottom: 8px }
@@ -298,9 +410,11 @@ async function analyze() {
 .pager button:disabled { cursor: default; opacity: .35 }
 .pager small { min-width: 38px; font-size: 12px; text-align: center }
 .stocks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px }
-.stocks.paged { grid-template-rows: repeat(3, 33px) }
+.stocks.paged { grid-template-rows: repeat(3, 48px) }
 .stocks button, .presets button { font-size: 13px; border: 1px solid var(--border); border-radius: 7px }
-.stocks button { height: 33px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.stocks button { height: 48px; padding: 0 4px }
+.stocks button > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.stocks button small { margin-top: 3px; font-size: 11px }
 .shortcuts button:enabled:hover, .presets button:enabled:hover { background: var(--soft); color: var(--blue) }
 .stocks button[aria-pressed=true] { color: var(--blue); background: var(--soft); border-color: transparent; font-weight: 600 }
 .settings .focus-title { margin: 21px 0 0; padding-top: 18px; border-top: 1px solid var(--border); font-size: 15px }

@@ -3,7 +3,7 @@ import { computed, ref, useId } from 'vue'
 import { Activity, ChartCandlestick, ChevronDown, TrendingUp } from 'lucide-vue-next'
 import { color, formatTurnover, formatVolume, pct, price } from './market'
 
-const props = defineProps({ facts: { type: Object, required: true } })
+const props = defineProps({ facts: { type: Object, required: true }, industry: String })
 const panelId = useId()
 const periods = ['日线', '周线', '月线']
 const active = ref('')
@@ -61,7 +61,10 @@ const ranges = computed(() => {
 
 <template>
   <div class="facts">
-    <div class="meta">{{ facts.标的 }} · 前复权 · 已完成 K 线</div>
+    <div class="meta">{{ facts.标的 }}
+      <span v-if="industry" class="sector-label">所属行业 · {{ industry }}</span>
+      · 前复权 · 已完成 K 线
+    </div>
     <div class="switches" role="group" aria-label="查看分析指标">
       <button v-for="p in periods" :key="p" :disabled="!facts[p]?.截至"
         :aria-expanded="active === p" :aria-controls="panelId"
