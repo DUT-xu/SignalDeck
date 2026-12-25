@@ -1,19 +1,21 @@
-<script setup>
+<script setup lang="ts">
+import type { ScreenStock } from './types/ui'
+import type { Valuation } from './types/market'
 import { computed } from 'vue'
 import { color, formatTurnover, formatVolume, price } from './market'
 import { amplitude, timestamp } from './quotes'
 
-const props = defineProps(['stock', 'valuation'])
+const props = defineProps<{ stock: ScreenStock; valuation: Valuation|null }>()
 const metrics = computed(() => {
   const s = props.stock
   const range = amplitude(s)
-  const trend = v => Number.isFinite(v) && s.prevPrice > 0 ? color({ change: v - s.prevPrice }) : ''
+  const trend = (v?: number | null) => v != null && Number.isFinite(v) && s.prevPrice != null && s.prevPrice > 0 ? color({ change: v - s.prevPrice }) : ''
   const valuedAt = props.valuation?.timestamp ? ' · 估值时间 ' + timestamp(props.valuation.timestamp) : ''
   return [
     ['今开', price(s.open), trend(s.open)],
     ['最高', price(s.high), trend(s.high)],
     ['成交量', formatVolume(s.volume)],
-    ['涨跌额', (s.delta > 0 ? '+' : '') + price(s.delta), color(s)],
+    ['涨跌额', (s.delta! > 0 ? '+' : '') + price(s.delta), color(s)],
     ['市盈率', price(props.valuation?.peTtm), '', 'TTM', '滚动市盈率' + valuedAt],
     ['昨收', price(s.prevPrice)],
     ['最低', price(s.low), trend(s.low)],

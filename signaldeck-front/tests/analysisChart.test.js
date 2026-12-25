@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chartGuide, chartRows } from '../src/analysisChart.js'
+import { chartGuide, chartRows } from '../src/analysisChart.ts'
 
 const candles = Array.from({ length: 80 }, (_, i) => ({
   date: new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10),

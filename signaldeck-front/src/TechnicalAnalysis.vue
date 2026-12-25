@@ -1,4 +1,6 @@
-<script setup>
+<script setup lang="ts">
+import type { StockId, AnalysisSettings } from './types/ui'
+import type { AnalysisEvent, AnalysisEvents, TechnicalRequest } from './types/analysis'
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   Search, ArrowRight, Square, FileChartColumn, Crosshair, ChevronLeft, ChevronRight,
@@ -8,17 +10,15 @@ import { marketApi } from './api'
 import { resolveStockNames } from './stockNames'
 import { isIndex, instruments } from './quotes'
 import { readAnalysis } from './analysisStream'
+import { useTypewriter } from './useTypewriter'
+import SkipTyping from './SkipTyping.vue'
 import AnalysisFacts from './AnalysisFacts.vue'
 import AnalysisReport from './AnalysisReport.vue'
 import AnalysisIllustration from './AnalysisIllustration.vue'
 
-const props = defineProps({
-  initialStock: Object,
-  stocks: Array, preview: Boolean, dark: Boolean,
-  addToWatchlist: Function, watchLocked: Boolean, watchFull: Boolean, watchError: String,
-})
+const props = defineProps<AnalysisSettings & { initialStock?: StockId | null }>()
 const emit = defineEmits(['expired', 'retry-watch', 'stock-name'])
-const presets = [
+const presets: {id:TechnicalRequest["focus"]; label:string; title:string; topic:string; description:string}[] = [
   { id: 'overview', label: '综合研判', title: '多周期技术分析', topic: '不同周期的趋势是否一致？',
     description: '结合日、周、月线的均线、动能和成交量，说明支持与反对当前判断的证据，以及接下来要验证的信号。' },
   { id: 'volume', label: '量价关系', title: '量价关系分析', topic: '成交量能否支持当前走势？',
@@ -29,15 +29,20 @@ const presets = [
     description: '对比多周期趋势、动能与量价信号，区分已出现的风险和待确认的情景，说明哪些变化会加剧或缓解风险。' },
 ]
 const query = ref('')
-const results = ref([])
+const results = ref<StockId[]>([])
 const hint = ref('')
 const selected = ref(props.initialStock ?? null)
-const focus = ref(presets[0])
+const focus = ref(presets[0]!)
 const unsupported = ref(false)
-const startButton = ref()
-const facts = ref(null)
-const charts = shallowRef(null)
-const answer = ref('')
+const startButton = ref<HTMLButtonElement>()
+const facts = ref<AnalysisEvents["facts"] | null>(null)
+const charts = shallowRef<AnalysisEvents["charts"] | null>(null)
+const writer = useTypewriter(() => {
+  status.value = '已完成'
+  busy.value = false
+  request = null
+})
+const { text: answer, canSkip } = writer
 const busy = ref(false)
 const status = ref('')
 const error = ref('')
@@ -65,18 +70,18 @@ watch(pageCodes, async (_, previous, cleanup) => {
   try {
     await resolveStockNames(codes, ctrl.signal, (code, name) => emit('stock-name', code, name))
   } catch (error) {
-    if (!ctrl.signal.aborted && error.message === 'expired') emit('expired')
+    if (!ctrl.signal.aborted && (error as Error).message === 'expired') emit('expired')
   }
 }, { immediate: true })
-const industryNames = ref({})
+const industryNames = ref<Record<string,string>>({})
 const loadingIndustries = ref(false)
-const industryOf = stock => stock?.industry || industryNames.value[stock?.code] || ''
+const industryOf = (stock: StockId | null) => stock?.industry || industryNames.value[stock?.code ?? ''] || ''
 const selectedIndustry = computed(() => industryOf(selected.value))
 
 // 只补查当前页或搜索结果中缺少行业的股票。切换标的后丢弃过期请求。
 const visibleCodes = computed(() => {
   const visible = !selected.value && query.value.trim() ? results.value : pageStocks.value
-  return [...new Set([selected.value, ...visible].filter(s => s && !s.industry).map(s => s.code))].join(',')
+  return [...new Set([selected.value, ...visible].filter((s): s is StockId => !!s && !s.industry).map(s => s.code))].join(',')
 })
 watch(visibleCodes, async (value, _, cleanup) => {
   loadingIndustries.value = false
@@ -93,14 +98,14 @@ watch(visibleCodes, async (value, _, cleanup) => {
       if (Array.isArray(names)) industryNames.value[code] = names.join('、')
     }
   } catch (e) {
-    if (!ctrl.signal.aborted && e.message === 'expired') emit('expired')
+    if (!ctrl.signal.aborted && (e as Error).message === 'expired') emit('expired')
   } finally {
     if (!ctrl.signal.aborted) loadingIndustries.value = false
   }
 }, { immediate: true })
 watch(pages, count => { page.value = Math.max(1, Math.min(page.value, count)) })
-const stockInput = ref()
-let request, timer, queue = '', finished = false
+const stockInput = ref<HTMLInputElement>()
+let request: AbortController | null
 
 watch(query, (text, _, cleanup) => {
   results.value = []
@@ -114,19 +119,19 @@ watch(query, (text, _, cleanup) => {
       const stocks = props.preview ? instruments.filter(s => (s.name + s.code).includes(q))
         : await marketApi('search', { q, limit: 12 }, ctrl.signal)
       if (ctrl.signal.aborted) return
-      results.value = stocks.filter(s => !isIndex(s.thscode || s.code))
-        .map(s => ({ code: props.preview ? s.code.slice(0, 6) : s.thscode || s.code, name: s.name }))
+      results.value = stocks.filter(s => !isIndex('thscode' in s ? s.thscode : s.code))
+        .map(s => ({ code: 'thscode' in s ? s.thscode : s.code.slice(0, 6), name: s.name }))
       hint.value = results.value.length ? '' : '没有找到匹配的 A 股'
     } catch (e) {
       if (ctrl.signal.aborted) return
-      if (e.message === 'expired') emit('expired')
+      if ((e as Error).message === 'expired') emit('expired')
       hint.value = '搜索暂不可用，请稍后重试'
     }
   }, 260)
   cleanup(() => { ctrl.abort(); clearTimeout(delay) })
 })
 
-function choose(stock) {
+function choose(stock: StockId | null) {
   if (busy.value) return
   failedCode.value = ''
   selected.value = stock
@@ -148,7 +153,7 @@ async function addSelected() {
     adding.value = ''
   }
 }
-function selectFocus(item) {
+function selectFocus(item: typeof presets[number]) {
   if (busy.value || (focus.value.id === item.id && !unsupported.value)) return
   focus.value = item
   resetReport()
@@ -157,34 +162,34 @@ function resetReport() {
   unsupported.value = false
   facts.value = null
   charts.value = null
-  answer.value = error.value = status.value = ''
+  writer.reset()
+  error.value = status.value = ''
 }
 function stop() {
   request?.abort()
   request = null
-  clearInterval(timer)
-  queue = ''
+  writer.stop()
   busy.value = false
   status.value = '已停止'
 }
 onUnmounted(stop)
 
-function receive(event, value) {
+function receive(...[event, value]: AnalysisEvent) {
   if (event === 'status') status.value = value
   if (event === 'facts') {
     facts.value = value
     status.value = '正在生成分析…'
   }
   if (event === 'charts') charts.value = value
-  if (event === 'delta') queue += value
-  if (event === 'done') finished = true
+  if (event === 'delta') writer.append(value)
+  if (event === 'done') writer.finish()
   if (event === 'unsupported') {
     stop()
     resetReport()
     unsupported.value = true
     status.value = '未生成报告'
   }
-  if (event === 'failure') {
+  if (event === 'failure' || event === 'fallback') {
     error.value = value
     answer.value = ''
     stop()
@@ -195,35 +200,20 @@ async function analyze() {
   const current = new AbortController()
   request = current
   busy.value = true
-  finished = false
   resetReport()
-  queue = ''
   status.value = '正在连接…'
-  // 模型分片长短不一，逐帧消化队列；收到完成事件后等剩余文字显示完毕。
-  const instant = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  timer = setInterval(() => {
-    const count = instant ? queue.length : Math.max(1, Math.ceil(queue.length / 35))
-    answer.value += queue.slice(0, count)
-    queue = queue.slice(count)
-    if (finished && !queue) {
-      clearInterval(timer)
-      status.value = '已完成'
-      busy.value = false
-      request = null
-    }
-  }, 25)
   try {
     const response = await fetch('/api/ai/technical', {
       method: 'POST', credentials: 'include', signal: current.signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: selected.value.code, focus: focus.value.id }),
+      body: JSON.stringify({ code: selected.value.code, focus: focus.value.id } satisfies TechnicalRequest),
     })
-    await readAnalysis(response, (event, data) => {
-      if (current === request) receive(event, data)
+    await readAnalysis(response, (...args) => {
+      if (current === request) receive(...args)
     })
   } catch (e) {
     if (current !== request) return
-    if (e.message === 'expired') emit('expired')
+    if ((e as Error).message === 'expired') emit('expired')
     receive('failure', '分析暂时中断，请稍后再试。')
   }
 }
@@ -251,9 +241,9 @@ async function analyze() {
           </button>
           <button class="clear-stock" :disabled="busy" aria-label="更换股票" @click="choose(null); $nextTick(() => stockInput?.focus())"><X :size="17" /></button>
         </div>
-        <div v-else class="lookup" @click="stockInput.focus()">
+        <div v-else class="lookup" @click="stockInput?.focus()">
           <Search :size="18" /><input ref="stockInput" v-model="query" maxlength="40" placeholder="搜索 A 股名称或代码"
-            aria-label="分析股票" @keydown.enter="results.length && choose(results[0])" />
+            aria-label="分析股票" @keydown.enter="results.length && choose(results[0]!)" />
           <button v-if="query" aria-label="清空股票搜索" @click="query = ''"><X :size="16" /></button>
         </div>
         <div v-if="!selected && query.trim()" class="results">
@@ -303,7 +293,8 @@ async function analyze() {
       <section class="report">
         <div class="panel-head">
           <h3><span><FileChartColumn :size="18" /></span>技术分析报告</h3>
-          <small role="status" v-if="!error" :class="{ ready: selected && !status, generating: busy }">
+          <SkipTyping v-if="canSkip" @skip="writer.skip" />
+          <small role="status" v-else-if="!error" :class="{ ready: selected && !status, generating: busy }">
             {{ status || (selected ? '待分析' : '待选股') }}
           </small>
         </div>

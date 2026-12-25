@@ -1,23 +1,29 @@
-<script setup>
+<script setup lang="ts">
+import type { AnalysisFacts, PeriodMetrics } from './types/analysis'
+import type { Amount } from './types/ui'
 import { computed, ref, useId } from 'vue'
 import { Activity, ChartCandlestick, ChevronDown, TrendingUp } from 'lucide-vue-next'
 import { color, formatTurnover, formatVolume, pct, price } from './market'
 
-const props = defineProps({ facts: { type: Object, required: true }, industry: String })
+const props = defineProps<{facts:AnalysisFacts; industry?:string}>()
 const panelId = useId()
-const periods = ['日线', '周线', '月线']
+const periods = ['日线', '周线', '月线'] as const
 const active = ref('')
-const snapshot = computed(() => props.facts.未复权快照)
-const data = computed(() => props.facts[active.value])
+const snapshot = computed(() => typeof props.facts.未复权快照 === 'object' ? props.facts.未复权快照 : null)
+function endDate(key: typeof periods[number]) {
+  const period = props.facts[key]
+  return typeof period === 'object' ? period?.截至 : undefined
+}
+const data = computed(() => props.facts[active.value as typeof periods[number]] as PeriodMetrics)
 const unit = computed(() => active.value.slice(0, 1))
 const windows = [5, 10, 20, 60]
 const precision = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-const indicator = n => Number.isFinite(n) ? precision.format(n) : '—'
+const indicator = (n: Amount) => Number.isFinite(n) ? precision.format(n!) : '—'
 
 const groups = computed(() => {
   const row = data.value
-  function metric(label, key, format = indicator, tone = '') {
-    const value = row[key]
+  function metric(label: string, key: string, format = indicator, tone = '') {
+    const value = row[key] as Amount
     return { label, display: format(value), raw: value, tone }
   }
   return [
@@ -31,7 +37,7 @@ const groups = computed(() => {
     { label: '涨跌幅与均线', icon: TrendingUp, items: [
       ...windows.map(n => {
         const key = '近' + n + '期涨跌幅%'
-        return metric('近 ' + n + ' ' + unit.value, key, change => pct({ change }), color({ change: row[key] }))
+        return metric('近 ' + n + ' ' + unit.value, key, change => pct({ change }), color({ change: row[key] as Amount }))
       }),
       ...windows.map(n => metric('MA' + n, 'MA' + n)),
     ] },
@@ -46,8 +52,8 @@ const groups = computed(() => {
 const ranges = computed(() => {
   const row = data.value
   const close = row.收
-  function range(label, low, high) {
-    if (![low, high].every(Number.isFinite) || low > high) return null
+  function range(label: string, low: unknown, high: unknown) {
+    if (typeof low !== "number" || typeof high !== "number" || ![low, high].every(Number.isFinite) || low > high) return null
     const position = Number.isFinite(close) && high > low && close >= low && close <= high
       ? (close - low) / (high - low) * 100 : null
     return { label, low, high, position }
@@ -55,7 +61,7 @@ const ranges = computed(() => {
   return [
     ...[20, 60].map(n => range('近 ' + n + ' ' + unit.value + '区间', row['近' + n + '期最低'], row['近' + n + '期最高'])),
     range('布林带区间', row.BOLL下轨, row.BOLL上轨),
-  ].filter(Boolean)
+  ].filter(r => r !== null)
 })
 </script>
 
@@ -66,11 +72,11 @@ const ranges = computed(() => {
       · 前复权 · 已完成 K 线
     </div>
     <div class="switches" role="group" aria-label="查看分析指标">
-      <button v-for="p in periods" :key="p" :disabled="!facts[p]?.截至"
+      <button v-for="p in periods" :key="p" :disabled="!endDate(p)"
         :aria-expanded="active === p" :aria-controls="panelId"
         @click="active = active === p ? '' : p">
-        {{ p }} <time>{{ facts[p]?.截至 || '暂无数据' }}</time>
-        <ChevronDown v-if="facts[p]?.截至" :size="15" aria-hidden="true" />
+        {{ p }} <time>{{ endDate(p) || '暂无数据' }}</time>
+        <ChevronDown v-if="endDate(p)" :size="15" aria-hidden="true" />
       </button>
     </div>
     <div :id="panelId" :hidden="!active">

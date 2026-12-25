@@ -1,12 +1,13 @@
-<script setup>
+<script setup lang="ts">
+import type { PropType } from 'vue'
 import { computed, nextTick, ref, useId } from 'vue'
 import { Search, ChevronDown, Check } from 'lucide-vue-next'
 
-const props = defineProps({ boards: { type: Array, required: true } })
-const selected = defineModel()
+const props = defineProps({ boards: { type: Array as PropType<[string, string][]>, required: true } })
+const selected = defineModel<string>()
 const listId = useId()
-const input = ref()
-const list = ref()
+const input = ref<HTMLInputElement>()
+const list = ref<HTMLElement>()
 const open = ref(false)
 const query = ref('')
 const active = ref(0)
@@ -31,21 +32,21 @@ function close() {
   query.value = ''
 }
 // 输入只用于本地过滤，确认目录中的选项后才触发榜单请求。
-function choose(code) {
+function choose(code: string) {
   selected.value = code
   close()
-  input.value.blur()
+  input.value?.blur()
 }
-function keydown(event) {
+function keydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     close()
-    input.value.blur()
+    input.value?.blur()
     return
   }
   if (event.key === 'Enter') {
     event.preventDefault()
-    if (open.value && options.value[active.value]) choose(options.value[active.value][0])
+    if (open.value && options.value[active.value]) choose(options.value[active.value]![0])
     return
   }
   if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return
@@ -66,9 +67,9 @@ function keydown(event) {
       :aria-activedescendant="open && options.length ? listId + '-' + active : undefined"
       :value="open ? query : name" :title="name" placeholder="输入行业名称或代码"
       @focus="show" @blur="close" @keydown="keydown"
-      @input="query = $event.target.value; active = 0; reveal()" />
+      @input="query = ($event.target as HTMLInputElement).value; active = 0; reveal()" />
     <button type="button" tabindex="-1" :aria-label="open ? '收起行业列表' : '展开行业列表'"
-      @mousedown.prevent @click="open ? input.blur() : input.focus()">
+      @mousedown.prevent @click="open ? input?.blur() : input?.focus()">
       <ChevronDown :size="16" :class="{ flipped: open }" />
     </button>
     <div v-show="open" :id="listId" ref="list" class="options" role="listbox" aria-label="行业列表">

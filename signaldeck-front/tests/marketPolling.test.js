@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMarketPolling } from '../src/marketPolling.js'
+import { createMarketPolling } from '../src/marketPolling.ts'
 
 function setup(t, start, calendar = async () => true) {
   const at = (local) => Date.parse(local + '+08:00')

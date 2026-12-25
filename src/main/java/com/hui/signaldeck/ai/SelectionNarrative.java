@@ -30,6 +30,20 @@ record SelectionNarrative(Map<String,String> facts) {
         return new SelectionNarrative(facts);
     }
 
+    static SelectionNarrative from(com.hui.signaldeck.selection.CombinedSelection.Evidence evidence) {
+        var narrative = from(evidence.detail());
+        var map = narrative.facts();
+        var f = evidence.row().facts();
+        map.put("财报期",evidence.period());
+        map.put("营收同比",f.revenue() == null ? "不可比" : number(f.revenue(),"%"));
+        map.put("归母净利润同比",f.profit() == null ? "不可比" : number(f.profit(),"%"));
+        map.put("扣非加权净资产回报率",number(f.roe(),"%"));
+        map.put("经营现金流净额与净利润之比",f.cashRatio() == null ? "不可比" : number(f.cashRatio(),"倍"));
+        map.put("资产负债率",number(f.debt(),"%"));
+        if (!f.notes().isEmpty()) map.put("财报限制",String.join("、",f.notes()));
+        return narrative;
+    }
+
     private static String number(double value,String unit) {
         return String.format(Locale.ROOT,"%.2f",value) + unit;
     }
@@ -39,25 +53,37 @@ record SelectionNarrative(Map<String,String> facts) {
     }
 
     String rejection(String text, AnalysisPolicy policy) {
-        if (text.length() < 15 || text.length() > 480 || !text.matches("(?s).*\\p{IsHan}.*")) return "length_or_language";
+        // 综合解读还要覆盖经营数据和披露滞后。保留上限，整段验证后再展示。
+        int limit = facts.containsKey("财报期") ? 900 : 480;
+        if (text.length() > limit) return "too_long";
+        if (text.length() < 15 || !text.matches("(?s).*\\p{IsHan}.*")) return "length_or_language";
         String compact = Normalizer.normalize(text,Normalizer.Form.NFKC).replaceAll("[\\s\\p{Cf}]+","").replace('−','-');
-        if (policy.blocked(compact) || FORBIDDEN.matcher(compact.replaceAll("[^\\p{IsHan}]","")).find()) return "content";
-        if (compact.matches(".*[<>\\[\\]{}].*") || compact.replaceAll("(?i)MA(?:20|60)(?!\\d)","").matches(".*[a-zA-Z].*"))
+        String checked = facts.containsKey("财报期") ? compact.replace("净资产收益率","净资产回报率") : compact;
+        if (policy.blocked(compact) || FORBIDDEN.matcher(checked.replaceAll("[^\\p{IsHan}]","")).find()) return "content";
+        String body = compact.replaceAll("(?i)MA(?:20|60)(?!\\d)","均线");
+        if (facts.containsKey("财报期")) body = body.replaceAll("(?i)ROE","净资产回报率");
+        if (compact.matches(".*[<>\\[\\]{}].*") || body.matches(".*[a-zA-Z].*"))
             return "unexpected_format";
         Set<String> allowed = new HashSet<>();
         for (var entry : facts.entrySet()) {
-            if (Set.of("标的","截止").contains(entry.getKey())) continue;
+            if (Set.of("标的","截止","财报期").contains(entry.getKey())) continue;
             String value = entry.getValue();
             allowed.add(value);
             if (value.endsWith("元") && !value.endsWith("亿元")) allowed.add(value.substring(0,value.length()-1));
         }
-        String body = compact.replaceAll("(?i)MA(?:20|60)(?!\\d)","均线");
+        if (facts.containsKey("财报期") && !compact.matches(".*(营收|利润|负债|现金流|净资产|扣非).*"))
+            return "missing_finance";
         var matcher = NUMBER.matcher(body);
         while (matcher.find()) {
             String token = matcher.group().replaceFirst("^\\+","");
             if (token.matches("(5|10|20|60)(日|期|天)")) continue;
             // 允许模型去掉小数末尾的零，禁止自行添加未提供的目标价或阈值。
             var numeric = new java.math.BigDecimal(matcher.group(1)).stripTrailingZeros();
+            // “同比下降5.28%”与“-5.28%”同义，仅限明确下降且未写正负号的百分数。
+            if ("%".equals(matcher.group(2)) && Character.isDigit(token.charAt(0))
+                    && !matcher.group(1).startsWith("+")
+                    && body.substring(0,matcher.start()).matches(".*(下降|减少|下滑|下跌|降低|降幅为|跌幅为)$"))
+                numeric = numeric.negate();
             if (numeric.scale() > 2) return "unverified_number";
             String canonical = numeric.setScale(2).toPlainString() + Objects.toString(matcher.group(2),"");
             if (!allowed.contains(canonical)) return "unverified_number";

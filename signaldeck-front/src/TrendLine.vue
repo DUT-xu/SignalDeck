@@ -1,10 +1,11 @@
-<script setup>
+<script setup lang="ts">
+import type { ScreenStock } from './types/ui'
 import { computed, useId } from 'vue'
 import { color } from './market'
 
-const props = defineProps({ stock: Object, highlight: Boolean })
+const props = defineProps<{stock: Pick<ScreenStock,"name"|"change"|"trendDays"|"points">; highlight?:boolean}>()
 // 直接使用折线末点，避免收盘走势与盘中快照不一致时标记偏移。
-const endpoint = computed(() => props.stock.points.split(' ').at(-1))
+const endpoint = computed(() => props.stock.points!.split(' ').at(-1))
 const label = computed(() => props.stock.name + '近 ' + (props.stock.trendDays ?? 20) + ' 个交易日收盘走势')
 const gradient = 'trend-' + useId()
 </script>

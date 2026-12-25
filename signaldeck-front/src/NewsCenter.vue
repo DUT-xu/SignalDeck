@@ -1,4 +1,6 @@
-<script setup>
+<script setup lang="ts">
+import type { Instrument, Channel, NewsDetail } from './types/market'
+import type { Headline, Amount } from './types/ui'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   Activity, AlignLeft, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight,
@@ -19,32 +21,32 @@ const compact = ref(false)
 // 相对时间只更新本地时钟，不增加资讯请求。
 const now = ref(Date.now())
 const tick = setInterval(() => { now.value = Date.now() }, 30000)
-const fullTime = ms => ms ? newsDay(ms) + ' ' + newsTime(ms) : ''
+const fullTime = (ms: Amount) => ms ? newsDay(ms!) + ' ' + newsTime(ms) : ''
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'short',
 })
-function dayLabel(ms) {
-  const day = newsDay(ms)
+function dayLabel(ms: number | null) {
+  const day = newsDay(ms!)
   const today = newsDay(now.value)
   if (day.slice(0, 4) !== today.slice(0, 4)) return day
-  return (day === today ? '今天 · ' : '') + dateFormat.format(ms).replace('周', ' 周')
+  return (day === today ? '今天 · ' : '') + dateFormat.format(ms!).replace('周', ' 周')
 }
 const { channel, changeChannel, date, stock, visible, more, truncated, filterable,
   sideChannel, sidebar, updated, busy, error, load, loadMore } = useNews(props.preview, expire)
 const query = ref('')
-const results = ref([])
+const results = ref<Instrument[]>([])
 const hint = ref('')
-const dialog = ref()
-const reading = ref(null)
-const detail = ref(null)
+const dialog = ref<HTMLDialogElement>()
+const reading = ref<(Headline & { type: Channel }) | null>(null)
+const detail = ref<NewsDetail | null>(null)
 const detailState = ref('')
 const original = computed(() => newsLink(reading.value?.url))
 // 全市场公告来自快讯流，选定个股后使用正式公告。两种来源的时间精度和详情接口都不同。
 const byStock = computed(() => channel.value === 'notices' && !!stock.value)
 const dated = computed(() => channel.value === 'topics' || byStock.value)
-let detailRequest
+let detailRequest: AbortController | undefined
 
-function choose(item) {
+function choose(item: Instrument | null) {
   stock.value = item
   query.value = ''
 }
@@ -65,29 +67,30 @@ watch(query, (value, _, cleanup) => {
       hint.value = results.value.length ? '' : '未找到匹配的 A 股'
     } catch (e) {
       if (request.signal.aborted) return
-      if (e.message === 'expired') return expire()
+      if ((e as Error).message === 'expired') return expire()
       hint.value = '搜索暂不可用，请稍后重试'
     }
   }, 300)
   cleanup(() => { clearTimeout(delay); request.abort() })
 })
 
-function stamp(item, type) {
+function stamp(item: Headline, type: Channel) {
   if (!item.time) return '—'
   if (type === 'topics') return newsAge(item.time, now.value)
   if (type === 'notices' && byStock.value) return newsDay(item.time)
   return newsTime(item.time)
 }
-function excerpt(item) {
+function excerpt(item: Headline) {
   if (!item.summary || item.summary.trim() === item.title.trim()) return ''
   return item.summary.replaceAll('->', ' → ')
 }
 // 先用列表摘要打开弹窗。侧栏与主栏可能来自不同频道，详情类型以被点击的条目为准。
-async function read(item, type) {
+async function read(item: Headline, type: Channel) {
   detailRequest?.abort()
   reading.value = { ...item, type }
   detail.value = null
   detailState.value = ''
+  if (!dialog.value) return
   dialog.value.showModal()
   dialog.value.scrollTop = 0
   if (props.preview || !item.detailId) return
@@ -103,7 +106,7 @@ async function read(item, type) {
     detailState.value = ''
   } catch (e) {
     if (request.signal.aborted) return
-    if (e.message === 'expired') return expire()
+    if ((e as Error).message === 'expired') return expire()
     detailState.value = 'error'
   }
 }
@@ -140,13 +143,13 @@ onUnmounted(() => {
         </div>
         <div v-if="filterable && !preview" class="filters">
           <input v-if="channel === 'moves'" type="date" :value="date" :max="newsDay()" aria-label="异动日期"
-            @change="date = $event.target.value || newsDay()" />
+            @change="date = ($event.target as HTMLInputElement).value || newsDay()" />
           <span v-else>{{ stock ? '个股公告' : '全市场公告快讯' }}</span>
           <button v-if="stock" class="chosen" @click="choose(null)">{{ stock.name || stock.thscode }} <X :size="15"/> </button>
           <div v-else class="company" @click.stop>
             <Search :size="16" />
             <input v-model="query" maxlength="40" aria-label="按股票筛选" placeholder="股票名称 / 代码"
-              @keydown.esc="query = ''" @keydown.enter="results.length && choose(results[0])" />
+              @keydown.esc="query = ''" @keydown.enter="results.length && choose(results[0]!)" />
             <div v-if="query.trim()" class="matches">
               <p v-if="hint">{{ hint }}</p>
               <button v-for="s in results" :key="s.thscode" @click="choose(s)">{{ s.name }} <small>{{ s.thscode }}</small></button>
@@ -165,7 +168,7 @@ onUnmounted(() => {
         <div v-else class="articles" :class="{ dated, compact, topics: channel === 'topics' }">
           <template v-for="(item, i) in visible" :key="item.id">
             <div v-if="item.time && !dated &&
-              (!i || newsDay(item.time) !== newsDay(visible[i - 1].time))" class="day">
+              (!i || newsDay(item.time) !== newsDay(visible[i - 1]!.time))" class="day">
               <CalendarDays :size="15" />{{ dayLabel(item.time) }}
             </div>
             <button v-if="channel === 'topics' && !compact && i === 0" class="feature"
@@ -215,15 +218,15 @@ onUnmounted(() => {
         <p v-if="!sidebar.length" class="message">暂无内容</p>
       </section>
     </div>
-    <dialog ref="dialog" aria-labelledby="story-title" @click.self="dialog.close()" @close="detailRequest?.abort()">
+    <dialog ref="dialog" aria-labelledby="story-title" @click.self="dialog?.close()" @close="detailRequest?.abort()">
       <div v-if="reading" class="reader">
         <div class="reader-head">
           <span><component :is="icons[reading.type]" :size="17" /> {{ labels[reading.type] }}</span>
-          <button aria-label="关闭资讯详情" autofocus @click="dialog.close()"><X :size="21" /></button>
+          <button aria-label="关闭资讯详情" autofocus @click="dialog?.close()"><X :size="21" /></button>
         </div>
         <h2 id="story-title">{{ detail?.title || reading.title }}</h2>
         <small>{{ preview ? '模拟资讯' : detail?.source || '同花顺' }}
-          <template v-if="reading.time">　{{ newsDay(reading.time) }} {{ reading.type === 'notices' && byStock ? '' : newsTime(reading.time) }}</template>
+          <template v-if="reading.time">&#x3000;{{ newsDay(reading.time) }} {{ reading.type === 'notices' && byStock ? '' : newsTime(reading.time) }}</template>
         </small>
         <p class="body">{{ detail?.content || excerpt(reading) || (detailState === 'loading' ? '正在加载…' : original ? '暂无摘要，请查看原文。' : reading.summary || '暂无更多内容') }}</p>
         <p v-if="detailState === 'error'" class="message">详情暂不可用。<button @click="read(reading, reading.type)">重试</button></p>

@@ -1,39 +1,41 @@
-<script setup>
+<script setup lang="ts">
+import type { AnalysisFacts, PeriodMetrics } from './types/analysis'
+import type { CandleRow } from './types/ui'
 import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
 import { ChartCandlestick, ChevronDown, Lightbulb } from 'lucide-vue-next'
 import { chartGuide, periods } from './analysisChart'
 
 const Chart = defineAsyncComponent(() => import('./Chart.vue'))
-const props = defineProps({ series: Object, facts: Object, dark: Boolean, focus: String })
-const panel = ref()
+const props = defineProps<{series:Record<string,CandleRow<number>[]>; facts:AnalysisFacts; dark:boolean; focus:string}>()
+const panel = ref<HTMLElement>()
 const expanded = ref(true)
-const period = ref(Object.keys(props.series)[0])
-const rows = computed(() => props.series[period.value])
-const metrics = computed(() => props.facts[period.value])
+const period = ref(Object.keys(props.series)[0]!)
+const rows = computed(() => props.series[period.value]!)
+const metrics = computed(() => props.facts[period.value as keyof AnalysisFacts] as PeriodMetrics)
 const overlay = ref(props.focus === 'levels' && rows.value.length >= 20 ? '区间' : 'MA')
 const indicator = ref('VOL')
 const guide = computed(() => chartGuide(metrics.value, overlay.value, indicator.value))
 const stock = computed(() => ({
   name: props.facts.标的 + ' ' + period.value,
-  change: rows.value.at(-1).candle[1] - rows.value.at(-2).candle[1],
+  change: rows.value.at(-1)!.candle[1] - rows.value.at(-2)!.candle[1],
 }))
 
-function select(name) {
+function select(name: string) {
   period.value = name
   if (overlay.value === '区间' && rows.value.length < 20) overlay.value = 'MA'
   expanded.value = true
 }
 
 // 正文只控制视图切换，不把模型生成的价格写入图表。
-async function locate(name, chapter, text) {
+async function locate(name: string, chapter: string, text: string) {
   select(name)
   const volume = chapter === '量价与关键区间'
   const enough = rows.value.length >= 20
   overlay.value = enough && /BOLL|布林/.test(text) ? 'BOLL' : enough && volume ? '区间' : 'MA'
   indicator.value = volume ? 'VOL' : text.match(/MACD|KDJ|RSI/)?.[0] || 'VOL'
   await nextTick()
-  panel.value.focus({ preventScroll: true })
-  panel.value.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  panel.value?.focus({ preventScroll: true })
+  panel.value?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
 }
 defineExpose({ locate })
 </script>
@@ -52,7 +54,7 @@ defineExpose({ locate })
       </div>
     </figcaption>
     <div v-if="expanded" class="plot">
-      <Chart :stock="stock" :period="periods.indexOf(period) + 1" :rows="rows" :dark="dark" :detail="true"
+      <Chart :stock="stock" :period="periods.indexOf(period as typeof periods[number]) + 1" :rows="rows" :dark="dark" :detail="true"
         :analysis="true" v-model:overlay="overlay" v-model:indicator="indicator" />
       <div class="guide" aria-live="polite">
         <Lightbulb :size="17" />

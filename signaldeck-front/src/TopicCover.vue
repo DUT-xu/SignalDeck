@@ -1,17 +1,18 @@
-<script setup>
+<script setup lang="ts">
+import type { Headline } from './types/ui'
 import { ChevronRight, Layers } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { newsAge, newsDay, newsTime, topicImage } from './news'
 
-const props = defineProps({ item: { type: Object, required: true }, featured: Boolean, now: Number })
+const props = defineProps<{item: Headline; featured?: boolean; now?: number}>()
 
 // 让短语优先整体换行，长句和超长代码仍然可以在窄屏内折行。
 const phrases = computed(() => props.item.title.split(/(?<=[，、：；！？])/u))
 
 // 缩略图失败时只重试一次原图。若原图也失败，保留底图和标题，避免循环触发 error。
-function fallback(event) {
-  const img = event.currentTarget
-  if (img.getAttribute('src') !== props.item.cover) img.src = props.item.cover
+function fallback(event: Event) {
+  const img = event.currentTarget as HTMLImageElement
+  if (img.getAttribute('src') !== props.item.cover) img.src = props.item.cover!
   else img.hidden = true
 }
 </script>
@@ -26,7 +27,7 @@ function fallback(event) {
       <strong><span v-for="(phrase, index) in phrases" :key="index"
         :class="{ phrase: phrase.length <= 9 }">{{ phrase }}</span></strong>
       <span class="read">
-        <time v-if="item.time" :title="newsDay(item.time) + ' ' + newsTime(item.time)">{{ newsAge(item.time, now) }}</time>
+        <time v-if="item.time" :title="newsDay(item.time) + ' ' + newsTime(item.time)">{{ newsAge(item.time, now ?? Date.now()) }}</time>
         阅读专题 <ChevronRight :size="14" />
       </span>
     </template>

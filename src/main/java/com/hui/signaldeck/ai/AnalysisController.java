@@ -143,7 +143,9 @@ public class AnalysisController {
             send("status","正在核对入选依据和风险…");
             if (closed) return;
             try {
-                agent.explain(input)
+                var responseStream = narrative.facts().containsKey("财报期")
+                        ? agent.explainCombined(input) : agent.explain(input);
+                responseStream
                     .onPartialResponseWithContext((part,ctx) -> {
                         synchronized (this) {
                             if (closed) ctx.streamingHandle().cancel();
@@ -158,7 +160,9 @@ public class AnalysisController {
                                     ? narrative.rejection(value,policy) : "finish_" + response.finishReason();
                             if (reason != null) {
                                 log.warn("选股解读未展示 key={} reason={} length={}",key,reason,value.length());
-                                finish("fallback",UNAVAILABLE);
+                                finish("fallback", "too_long".equals(reason)
+                                        ? "本次解读过长，未展示。请重新获取。"
+                                        : "本次解读未通过内容或数据核验，请重新获取。");
                                 return;
                             }
                             try { save.accept(value); }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveStockNames } from '../src/stockNames.js'
+import { resolveStockNames } from '../src/stockNames.ts'
 
 test('直接打开 AI 洞察，快照缺名时仅补查缺项且核对交易所', async () => {
   const names = {}

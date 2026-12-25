@@ -1,14 +1,15 @@
-<script setup>
+<script setup lang="ts">
+import type { SectorItem } from './types/ui'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { byTurnover, heatLevel, layoutTiles } from './heatmap'
 import { color, formatTurnover, pct, price } from './market'
 
-const props = defineProps({ items: Array, tag: String })
+const props = defineProps<{items: SectorItem[]; tag: string}>()
 defineEmits(['select', 'list'])
-const surface = ref()
-const tip = ref()
+const surface = ref<HTMLElement>()
+const tip = ref<HTMLElement>()
 const size = ref({ width: 0, height: 0 })
-const limit = defineModel('limit', { required: true })
+const limit = defineModel<number>('limit', { required: true })
 const active = ref('')
 const hovered = ref('')
 const ranked = computed(() => byTurnover(props.items))
@@ -17,15 +18,16 @@ const tiles = computed(() => layoutTiles(visible.value, size.value.width, size.v
 const focused = computed(() => visible.value.find((r) => r.code === active.value) ?? visible.value[0])
 const peek = computed(() => hovered.value && visible.value.find((r) => r.code === hovered.value))
 const scale = [-3, -2, -1, 0, 1, 2, 3]
-let observer
+type Tile = typeof tiles.value[number]
+let observer: ResizeObserver
 onMounted(() => {
-  observer = new ResizeObserver(([entry]) => { size.value = entry.contentRect })
-  observer.observe(surface.value)
+  observer = new ResizeObserver(([entry]) => { size.value = entry!.contentRect })
+  if (surface.value) observer.observe(surface.value)
 })
 onUnmounted(() => observer.disconnect())
 watch([limit, () => props.tag], () => { active.value = ''; hovered.value = '' })
 
-function position(tile) {
+function position(tile: Tile) {
   const { x, y, w, h } = tile
   return {
     left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px',
@@ -34,19 +36,21 @@ function position(tile) {
 }
 
 // 光斑与浮层直接使用局部坐标，移动鼠标时无需重新计算整张热力图。
-function highlight(event, tile) {
+function highlight(event: PointerEvent, tile: Tile) {
   if (event.pointerType !== 'mouse') return
-  const { offsetX, offsetY, currentTarget } = event
+  const { offsetX, offsetY } = event
+  const currentTarget = event.currentTarget as HTMLElement
   currentTarget.style.setProperty('--light-x', offsetX + 'px')
   currentTarget.style.setProperty('--light-y', offsetY + 'px')
   const x = tile.x + offsetX
   const y = tile.y + offsetY
+  if (!tip.value) return
   const style = tip.value.style
   style.setProperty('--tip-x', (x + 232 < size.value.width ? x + 16 : x - 232) + 'px')
   style.setProperty('--tip-y', Math.max(8, Math.min(y - 58, size.value.height - 130)) + 'px')
   active.value = hovered.value = tile.row.code
 }
-function label(item) {
+function label(item: SectorItem) {
   return item.name + '　' + pct(item) + '　成交额 ' + formatTurnover(item.turnover)
 }
 </script>
@@ -93,7 +97,7 @@ function label(item) {
     </div>
     <div v-if="focused" class="heat-foot">
       <button @click="$emit('select', focused)">
-        <b>{{ focused.name }}</b>　{{ price(focused.price) }}　{{ pct(focused) }}　成交额 {{ formatTurnover(focused.turnover) }}
+        <b>{{ focused.name }}</b>&#x3000;{{ price(focused.price) }}&#x3000;{{ pct(focused) }}&#x3000;成交额 {{ formatTurnover(focused.turnover) }}
       </button>
       <span>显示 {{ visible.length }} / {{ items.length }} 个板块</span>
       <span v-if="ranked.length < items.length">{{ items.length - ranked.length }} 个暂无有效成交额</span>

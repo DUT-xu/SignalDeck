@@ -1,11 +1,12 @@
-<script setup>
+<script setup lang="ts">
+import type { LoginUser } from './types/account'
 import { ref, onMounted } from 'vue'
 import { Eye, EyeOff, ArrowUpRight } from 'lucide-vue-next'
 import Brand from './Brand.vue'
 import Market from './Market.vue'
 import { userApi } from './api'
 
-const user = ref(null),
+const user = ref<LoginUser | null>(null),
   page = ref(location.hash),
   ready = ref(false)
 const account = ref(''),
@@ -15,7 +16,7 @@ const busy = ref(false),
   visible = ref(false),
   error = ref(''),
   registering = ref(false)
-function navigate(hash) {
+function navigate(hash: string) {
   location.hash = hash
 }
 function switchMode() {
@@ -45,7 +46,7 @@ async function restore() {
     if (user.value) navigate('/home')
     else if (location.hash === '#/home') navigate('/login')
   } catch (e) {
-    error.value = e.message
+    error.value = (e as Error).message
   } finally {
     busy.value = false
     ready.value = true
@@ -73,7 +74,7 @@ async function submit() {
     reset()
     navigate('/home')
   } catch (e) {
-    error.value = e.message
+    error.value = (e as Error).message
   } finally {
     busy.value = false
   }
@@ -91,7 +92,7 @@ async function logout() {
     account.value = ''
     navigate('/login')
   } catch (e) {
-    error.value = e.message
+    error.value = (e as Error).message
   } finally {
     busy.value = false
   }

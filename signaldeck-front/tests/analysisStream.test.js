@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readAnalysis } from '../src/analysisStream.js'
+import { readAnalysis } from '../src/analysisStream.ts'
 
 function stream(body) {
   const bytes = new TextEncoder().encode(body)

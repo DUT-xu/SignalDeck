@@ -28,7 +28,9 @@ public class IndustrySelection {
     public record Report(String runId, String board, String name, String date, String strategy, double benchmark,
                          int total, int excluded, int missing, int scored, double coverage, Map<String,Integer> gaps,
                          List<Pick> candidates, List<Pick> filtered) {}
-    public record View(String state, String targetDate, Report published, Report withheld) {}
+    public record View(String state, String targetDate, Report published, Report withheld,
+                       Long publishedAt, boolean tradingToday, long cutoffAt) {}
+    private record Snapshot(String state, String targetDate, Report published, Report withheld) {}
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final MarketServiceImpl market;
     private final FuyaoClient client;
@@ -37,7 +39,7 @@ public class IndustrySelection {
     // 每次只生成一个行业，避免后台任务占满看盘请求的上游并发槽。
     private final ExecutorService worker = new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(6));
     private final Set<String> active = ConcurrentHashMap.newKeySet();
-    private final Cache<String,View> failures = Caffeine.newBuilder().maximumSize(500).expireAfterWrite(Duration.ofMinutes(10)).build();
+    private final Cache<String,Snapshot> failures = Caffeine.newBuilder().maximumSize(500).expireAfterWrite(Duration.ofMinutes(10)).build();
     private final Cache<Long,java.util.concurrent.atomic.AtomicInteger> starts = Caffeine.newBuilder()
             .maximumSize(10000).expireAfterWrite(Duration.ofMinutes(1)).build();
 
@@ -51,6 +53,27 @@ public class IndustrySelection {
     @PreDestroy void close() { worker.shutdownNow(); }
     public Map<String,String> boards() { return market.reference().sectors("industry"); }
 
+    /** 批处理与页面共用发布键，后台不占用真实用户的启动配额。仅生成指定交易日的榜单。 */
+    Report scheduled(String board,List<LocalDate> days) {
+        if (days.size()!=61) return null;
+        String date = days.get(60).toString();
+        String key = board + ":" + date + ":" + VERSION;
+        if (!active.add(key)) return null;
+        try {
+            String saved = db.latest(board,VERSION);
+            if (saved != null) {
+                var report = JSON.readValue(saved,Report.class);
+                if (date.equals(report.date())) return report;
+            }
+            String name = boards().get(board);
+            if (name == null) return null;
+            var report = generate(board,name,days,key);
+            return report.scored()>=10 && report.coverage()>=.9 ? report : null;
+        } finally {
+            active.remove(key);
+        }
+    }
+
     public Detail detail(String id, String code) {
         String json = db.detail(id,code);
         if (json == null) throw new BusinessException(ErrorCode.NOT_FOUND_ERROR);
@@ -59,27 +82,36 @@ public class IndustrySelection {
 
     public View read(String board, long user) {
         if (!board.matches("[0-9]{6}\\.TI")) throw new BusinessException(ErrorCode.PARAMS_ERROR);
+        var now = ZonedDateTime.now(SHANGHAI);
+        var today = now.toLocalDate();
+        var cutoff = today.atTime(15,15).atZone(SHANGHAI);
+        var calendar = market.reference().calendar().orElse(Set.of());
+        var snapshot = resolve(board,user,calendar,now.isBefore(cutoff) ? today.minusDays(1) : today);
+        var created = snapshot.published == null ? null : db.publishedAt(snapshot.published.runId());
+        return new View(snapshot.state,snapshot.targetDate,snapshot.published,snapshot.withheld,
+                created == null ? null : created.getTime(),calendar.contains(today),cutoff.toInstant().toEpochMilli());
+    }
+
+    private Snapshot resolve(String board, long user, Set<LocalDate> calendar, LocalDate cut) {
         String saved = db.latest(board, VERSION);
         Report old = saved == null ? null : JSON.readValue(saved,Report.class);
-        var now = LocalDateTime.now(SHANGHAI);
-        var cut = now.toLocalTime().isBefore(LocalTime.of(15,15)) ? now.toLocalDate().minusDays(1) : now.toLocalDate();
-        var days = market.reference().calendar().orElse(Set.of()).stream()
+        var days = calendar.stream()
                 .filter(d -> !d.isAfter(cut)).sorted(Comparator.reverseOrder()).limit(61).sorted().toList();
-        if (days.size() < 61 || days.get(60).isBefore(cut.minusDays(15))) return new View("UNAVAILABLE",null,old,null);
+        if (days.size() < 61 || days.get(60).isBefore(cut.minusDays(15))) return new Snapshot("UNAVAILABLE",null,old,null);
         String date = days.get(60).toString();
-        if (old != null && old.date.equals(date)) return new View("READY",date,old,null);
+        if (old != null && old.date.equals(date)) return new Snapshot("READY",date,old,null);
         String key = board + ":" + date + ":" + VERSION;
         var failed = failures.getIfPresent(key);
         if (failed != null) return failed;
         String name;
         try { name = boards().get(board); }
-        catch (FuyaoFailure ex) { return new View("UNAVAILABLE",date,old,null); }
+        catch (FuyaoFailure ex) { return new Snapshot("UNAVAILABLE",date,old,null); }
         if (name == null) throw new BusinessException(ErrorCode.PARAMS_ERROR);
         if (active.add(key)) {
             try {
                 if (starts.get(user, u -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet() > 4) {
                     active.remove(key);
-                    return new View("BUSY",date,old,null);
+                    return new Snapshot("BUSY",date,old,null);
                 }
                 worker.execute(() -> {
                     try {
@@ -87,18 +119,31 @@ public class IndustrySelection {
                         if (db.selectCountByQuery(com.mybatisflex.core.query.QueryWrapper.create().eq("published_key",key)) > 0) return;
                         var report = generate(board,name,days,key);
                         if (report.scored < 10 || report.coverage < .9)
-                            failures.put(key,new View("LOW_COVERAGE",date,old,report));
+                            failures.put(key,new Snapshot("LOW_COVERAGE",date,old,report));
                     } catch (RuntimeException ex) {
                         log.warn("行业筛选暂不可用 {} {}",key,ex.getClass().getSimpleName());
-                        failures.put(key,new View("UNAVAILABLE",date,old,null));
+                        failures.put(key,new Snapshot("UNAVAILABLE",date,old,null));
                     } finally { active.remove(key); }
                 });
             } catch (RejectedExecutionException ex) {
                 active.remove(key);
-                return new View("BUSY",date,old,null);
+                return new Snapshot("BUSY",date,old,null);
             }
         }
-        return new View("GENERATING",date,old,null);
+        return new Snapshot("GENERATING",date,old,null);
+    }
+
+    /** 旧批次只保存了技术候选的 K 线。补取新增候选时核对整组指标，避免复权变化造成图文不符。 */
+    public Detail withCandles(Detail detail) {
+        if (!detail.candles().isEmpty()) return detail;
+        var end = LocalDate.parse(detail.date());
+        var code = detail.stock().code();
+        var bars = market.history().selectionDays(List.of(code),end.minusDays(130),end).get(code);
+        if (bars == null || bars.size() < 61) throw FuyaoFailure.unavailable();
+        var recent = bars.subList(bars.size()-61,bars.size());
+        if (!SelectionScore.calculate(recent,detail.benchmark()).metrics().equals(detail.stock().score().metrics()))
+            throw FuyaoFailure.unavailable();
+        return new Detail(detail.runId(),detail.board(),detail.date(),detail.benchmark(),detail.stock(),recent);
     }
 
     /** 不以缺失 K 线推断停牌。所有无法确认的数据均进入缺口统计。 */
@@ -158,7 +203,9 @@ public class IndustrySelection {
             boolean eligible = publish && !risk && p.score.raw() >= 7 && picks.size() < 5;
             if (eligible) picks.add(pick);
             if (publish && risk) filtered.add(pick);
-            var detail = new Detail(id,board,end.toString(),benchmark,pick,eligible ? series.get(p.code) : List.of());
+            // 技术分低于 6 时，即使财报满分也达不到综合榜的 7 分门槛。
+            var detail = new Detail(id,board,end.toString(),benchmark,pick,
+                    publish && !risk && p.score.raw() >= 6 ? series.get(p.code) : List.of());
             rows.add(new SelectionMapper.Row(p.code,eligible,JSON.writeValueAsString(detail)));
         }
         var report = new Report(id,board,name,end.toString(),VERSION,benchmark,members.size(),excluded,

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reportSections } from '../src/analysisReport.js'
+import { reportSections } from '../src/analysisReport.ts'
 
 test('报告按模型顺序分节，跨周期比较和负数小数保持完整', () => {
   const parts = reportSections('【核心判断】趋势分化。\n\n【趋势与动能】日线：DIF(-4.31)。周线偏强；月线待确认。日线与周线分化。')

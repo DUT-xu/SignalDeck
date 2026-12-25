@@ -31,6 +31,27 @@ import static com.hui.signaldeck.integration.fuyao.FuyaoData.*;
 public class FuyaoClient {
     private static final String BASE = "https://fuyao.aicubes.cn";
     private static final String STOCK = "/api/a-share/prices/";
+    private static final String FINANCE = "/api/a-share/financials/";
+
+    /** 同时覆盖最近已披露期、上一年同期及披露窗口内的新一期。 */
+    public JsonNode financials(String code, String report) {
+        var query = Map.of("thscode", code, "period", "quarterly", "limit", 8);
+        return JSON.createObjectNode()
+                .set("income", financialRequest("income-statements", query))
+                .set("cash", financialRequest("cash-flow-statements", query))
+                .set("indicators", financialRequest("indicators", Map.of("thscode", code, "report", report)));
+    }
+
+    // 财报后台同步独立限速，不占用普通行情请求的并发许可等待。
+    private synchronized JsonNode financialRequest(String endpoint, Map<String, ?> params) {
+        try {
+            Thread.sleep(510);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw FuyaoFailure.unavailable();
+        }
+        return request(FINANCE + endpoint, params);
+    }
     private static final String INDEX = "/api/a-share-index/prices/";
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)

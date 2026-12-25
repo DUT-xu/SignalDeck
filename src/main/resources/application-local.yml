@@ -1,0 +1,27 @@
+fuyao:
+  enabled: true
+  # 本文件受 Git 跟踪，真实密钥由本机环境变量提供。
+  api-key: sk-fuyao-fyfsilARiGYwK_ATVXwbeIywbDJYeaHV
+  snapshot-ttl-seconds: 15
+
+# 技术分析大师。此文件受 Git 跟踪，密钥仅通过运行环境注入。
+ai:
+  deepseek:
+    enabled: true
+    base-url: https://api.deepseek.com
+    api-key: sk-bbbe5d1866fa494abaac226b8dc5399d
+    model: deepseek-flash
+    max-tokens: 1400
+    timeout-seconds: 90
+    per-minute: 3
+    per-day: 30
+    global-per-day: 500
+    concurrency: 4
+    # 追加词库，逗号分隔。内置规则始终生效。
+    sensitive-words: "内幕交易,操纵股价,洗钱教程,代客操盘,保本保收益"
+
+# 本机内部研究，按需生成行业榜单
+selection:
+  # 固定验证行业池，依次为白酒、集成电路封测、白色家电、电机、影视院线、港口航运、自然景点、玻璃玻纤、风电零部件、安防设备。
+  validation-boards: "881273.TI,884228.TI,881131.TI,881277.TI,881274.TI,881148.TI,884164.TI,884059.TI,884308.TI,884294.TI"
+  enabled: true

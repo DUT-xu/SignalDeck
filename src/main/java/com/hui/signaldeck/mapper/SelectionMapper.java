@@ -11,6 +11,9 @@ public interface SelectionMapper extends BaseMapper<SelectionRun> {
     @Select("SELECT summary_json FROM selection_run WHERE board=#{board} AND strategy=#{strategy} AND state='READY' ORDER BY trade_day DESC LIMIT 1")
     String latest(@Param("board") String board, @Param("strategy") String strategy);
 
+    @Select("SELECT created_at FROM selection_run WHERE id=#{id}")
+    java.sql.Timestamp publishedAt(String id);
+
     @Insert("""
         <script>
         INSERT INTO selection_result(run_id,code,eligible,detail_json) VALUES

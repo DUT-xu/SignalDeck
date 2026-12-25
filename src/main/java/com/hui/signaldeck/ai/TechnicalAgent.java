@@ -52,6 +52,17 @@ public interface TechnicalAgent {
         """)
     TokenStream explain(@UserMessage String facts);
 
+    @SystemMessage("""
+        你负责解释行业筛选结果。只依据输入的行情与已披露财报，用中文解释经营表现和股价走势是否一致。
+        页面已经展示数值表。只解释含义，不输出任何数字、百分号、英文、代码、日期、标题编号或 Markdown。
+        只写三个短段，每段最多两句，总计不超过两百个汉字。依次用以下中文开头：
+        入选依据：结合均线位置或相对行业强弱，说明营收或归母净利润同比变化是否支持当前走势。
+        风险提示：从经营现金流、盈利能力、负债率中选一项说明局限，提醒财报滞后。不可比项不能推断。
+        观察条件：分别指出接下来需要核对的价格信号和经营信号。不要把假设当成事实。
+        不推断新闻、交易资金或未来涨跌，不提供交易指令、回报承诺、评分、排名或模型信息。
+        """)
+    TokenStream explainCombined(@UserMessage String facts);
+
     static TechnicalAgent create(String url, String key, String model, int tokens, int timeout) {
         var chat = OpenAiStreamingChatModel.builder()
                 .baseUrl(url).apiKey(key).modelName(model)

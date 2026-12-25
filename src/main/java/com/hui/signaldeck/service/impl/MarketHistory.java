@@ -71,7 +71,8 @@ final class MarketHistory {
      * 批量响应可能省略标的，须按完整代码匹配。每组再按上海交易日去重、排序。
      */
     Map<String,List<Candle>> selectionDays(List<String> codes, LocalDate from, LocalDate to) {
-        return read(new Range(List.copyOf(codes), "1d", codes.get(0).endsWith(".TI") ? null : "forward", from, to));
+        String first = codes.get(0);
+        return read(new Range(List.copyOf(codes), "1d", index(first) || first.endsWith(".TI") ? null : "forward", from, to));
     }
 
     private Map<String,List<Candle>> read(Range range) {

@@ -1,22 +1,25 @@
-<script setup>
+<script setup lang="ts">
+import type { AnalysisFacts as Facts, AnalysisEvents } from './types/analysis'
+import type { CandleRow } from './types/ui'
+import type { Component } from 'vue'
 import { computed, ref } from 'vue'
 import { ChartCandlestick, ChartNoAxesCombined, Crosshair, Eye, Layers, ShieldAlert } from 'lucide-vue-next'
 import { reportSections } from './analysisReport'
 import { chartRows, periods } from './analysisChart'
 import AnalysisChart from './AnalysisChart.vue'
 
-const props = defineProps({ answer: String, busy: Boolean, facts: Object, charts: Object, dark: Boolean, focus: String })
+const props = defineProps<{answer:string; busy:boolean; facts: Facts|null; charts:AnalysisEvents["charts"]|null; dark:boolean; focus:string}>()
 const sections = computed(() => reportSections(props.answer, props.busy))
-const chart = ref()
+const chart = ref<InstanceType<typeof AnalysisChart>>()
 const series = computed(() => {
-  const result = {}
+  const result: Record<string,CandleRow<number>[]> = {}
   for (const name of periods) {
-    const rows = chartRows(props.charts?.[name], props.facts?.[name])
+    const rows = chartRows(props.charts?.[name], typeof props.facts?.[name] === 'object' ? props.facts[name] : undefined)
     if (rows.length) result[name] = rows
   }
   return result
 })
-const icons = {
+const icons: Record<string,Component> = {
   核心判断: Crosshair,
   趋势与动能: ChartNoAxesCombined,
   量价与关键区间: Layers,
@@ -27,7 +30,7 @@ const icons = {
 
 <template>
   <article aria-label="技术分析解读" :aria-busy="busy">
-    <AnalysisChart v-if="Object.keys(series).length" ref="chart" :series="series"
+    <AnalysisChart v-if="Object.keys(series).length && facts" ref="chart" :series="series"
       :facts="facts" :dark="dark" :focus="focus" />
     <div v-for="({ title, lines }, index) in sections" :key="index" class="chapter"
       :class="{ lead: title === '核心判断', risk: title === '风险与局限' }">
@@ -36,12 +39,12 @@ const icons = {
       </h4>
       <div class="paragraphs">
         <p v-for="(line, i) in lines" :key="i" :class="{ labelled: line.label }">
-          <button v-if="series[line.label]" class="locate" :aria-label="'查看' + line.label + '图解'"
-            @click="chart.locate(line.label, title, line.text)">
+          <button v-if="line.label && series[line.label]" class="locate" :aria-label="'查看' + line.label + '图解'"
+            @click="chart?.locate(line.label, title, line.text)">
             {{ line.label }}<ChartCandlestick :size="14" />
           </button>
           <strong v-else-if="line.label">{{ line.label }}</strong>
-          <span>{{ line.text }}</span>
+          <span :class="{ 'typing-caret': busy && index === sections.length - 1 && i === lines.length - 1 }">{{ line.text }}</span>
         </p>
       </div>
     </div>
@@ -91,10 +94,6 @@ strong { color: var(--ink); font-size: 14px; line-height: inherit; padding-top: 
 .risk p::before {
   content: ''; position: absolute; top: .79em; left: 5px;
   width: 5px; height: 5px; border-radius: 50%; background: var(--warning);
-}
-article[aria-busy=true] .chapter:last-child p:last-child span::after {
-  content: ''; display: inline-block; width: 2px; height: 1em;
-  background: var(--blue); vertical-align: -.12em; margin-left: 3px;
 }
 @container (max-width: 530px) {
   .lead { padding: 12px 14px }

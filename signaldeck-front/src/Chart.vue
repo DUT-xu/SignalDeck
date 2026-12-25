@@ -1,4 +1,5 @@
-<script setup>
+<script setup lang="ts">
+import type { CandleRow, Amount } from './types/ui'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { init, use, graphic } from 'echarts/core'
 import { LineChart, CandlestickChart, BarChart } from 'echarts/charts'
@@ -21,14 +22,14 @@ use([
   CanvasRenderer,
 ])
 
-const props = defineProps(['stock', 'period', 'rows', 'preview', 'dark', 'detail', 'analysis', 'selection'])
-const root = ref()
-const cursor = ref(null)
-const overlay = defineModel('overlay', { default: 'MA' })
-const indicator = defineModel('indicator', { default: 'VOL' })
+const props = defineProps<{stock: { name: string; change?: Amount }; period:number; rows:CandleRow[]; preview?:boolean; dark?:boolean; detail?:boolean; analysis?:boolean; selection?:boolean}>()
+const root = ref<HTMLDivElement>()
+const cursor = ref<number|null>(null)
+const overlay = defineModel<string>('overlay', { default: 'MA' })
+const indicator = defineModel<string>('indicator', { default: 'VOL' })
 const enabled = computed(() => props.detail && props.period > 0)
 const lower = computed(() => enabled.value ? indicator.value : 'VOL')
-const hints = { MA: '移动平均线 5 / 10 / 20 / 60', BOLL: '布林带 20 / 2',
+const hints: Record<string, string> = { MA: '移动平均线 5 / 10 / 20 / 60', BOLL: '布林带 20 / 2',
   区间: '最近 20 根 K 线的最高价与最低价',
   VOL: '成交量', MACD: 'MACD 12 / 26 / 9', KDJ: 'KDJ 9 / 3 / 3', RSI: props.analysis ? 'RSI 14' : 'RSI 6 / 12 / 24' }
 const visible = computed(() => enabled.value ? props.rows.slice(-60) : props.rows)
@@ -36,9 +37,9 @@ const active = computed(() => cursor.value ?? visible.value.length - 1)
 const row = computed(() => visible.value[active.value])
 
 // 先在完整历史上计算，再与可见 K 线取相同的尾部区间，读数与十字线共用下标。
-function lines(data) {
+function lines(data: Record<string,(number|null)[]>) {
   return Object.entries(data).map(([name, values], i) => ({
-    name, values: values.slice(-visible.value.length), tone: ['ma5', 'ma10', 'ma20', 'ma60'][i],
+    name, values: values.slice(-visible.value.length), tone: ['ma5', 'ma10', 'ma20', 'ma60'][i]!,
   }))
 }
 const averages = computed(() => {
@@ -46,10 +47,10 @@ const averages = computed(() => {
   if (props.analysis && overlay.value === '区间') {
     // 只在统计窗口内画水平线，避免暗示更早的价格也受这两个价位约束。
     const window = visible.value.slice(-20)
-    const level = value => visible.value.map((_, i) => i < visible.value.length - 20 ? null : value)
+    const level = (value: number) => visible.value.map((_, i) => i < visible.value.length - 20 ? null : value)
     return lines({
-      '20期高': level(Math.max(...window.map(r => r.candle[3]))),
-      '20期低': level(Math.min(...window.map(r => r.candle[2]))),
+      '20期高': level(Math.max(...window.map(r => Number(r.candle[3])))),
+      '20期低': level(Math.min(...window.map(r => Number(r.candle[2])))),
     })
   }
   if (enabled.value && overlay.value === 'BOLL') return lines(bands(props.rows))
@@ -66,22 +67,23 @@ const numbers = new Intl.NumberFormat('zh-CN', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 4,
 })
-const numeric = (v) => (Number.isFinite(v) ? numbers.format(v) : '—')
-let chart, observer
+const numeric = (v: Amount | '-') => (typeof v === 'number' && Number.isFinite(v) ? numbers.format(v) : '—')
+let chart: ReturnType<typeof init>, observer: ResizeObserver
 
 function draw() {
+  if (!root.value) return
   const rows = visible.value
   // 空数据时保留画布和实例，在新行情绘制前由局部遮罩隔离上一只股票。
   if (!rows.length) return
   const narrow = root.value.clientWidth < 520
   const style = getComputedStyle(root.value)
-  const css = (name) => style.getPropertyValue('--' + name).trim()
+  const css = (name: string) => style.getPropertyValue('--' + name).trim()
   const colors = { up: css('up'), down: css('down'), flat: css('muted') }
-  const last = rows.at(-1)
+  const last = rows.at(-1)!
   // 复权 K 线的价格刻度可能与最新快照不同，标记使用图中最后一根的收盘价。
   const close = props.period ? last.candle[1] : last.close
-  const marker = props.stock.change > 0 ? colors.up
-    : props.stock.change < 0 ? colors.down : colors.flat
+  const marker = props.stock.change! > 0 ? colors.up
+    : props.stock.change! < 0 ? colors.down : colors.flat
   const axis = {
     type: 'category',
     data: rows.map((r) => r.label),
@@ -95,18 +97,18 @@ function draw() {
   }
   const grid = { left: 4, right: Math.max(65, price(close).length * 8 + 12) }
   const volume = lower.value === 'VOL'
-  const lineSeries = ({ name, values, tone }) => ({
+  const lineSeries = ({ name, values, tone }: ReturnType<typeof lines>[number]) => ({
     name, type: 'line', data: values, showSymbol: false, silent: true,
     lineStyle: { color: css(tone), width: 1.45, type: name.startsWith('20期') ? 'dashed' : 'solid' },
   })
   const lowerSeries = volume ? [{
     type: 'bar', name: '成交量', data: rows.map(r => r.volume),
     itemStyle: props.period ? {
-      color: ({ dataIndex }) => volumeColor(rows[dataIndex].candle, colors), opacity: 0.75,
+      color: ({ dataIndex }: {dataIndex:number}) => volumeColor(rows[dataIndex]!.candle, colors), opacity: 0.75,
     } : { color: '#86aaff' },
   }] : studies.value.map(s => s.name === 'MACD' ? {
     name: s.name, type: 'bar', data: s.values, z: 1,
-    itemStyle: { color: ({ value }) => value >= 0 ? colors.up : colors.down, opacity: 0.78 },
+    itemStyle: { color: ({ value }: {value:number}) => value >= 0 ? colors.up : colors.down, opacity: 0.78 },
   } : lineSeries(s))
   const main = props.period
     ? {
@@ -152,13 +154,13 @@ function draw() {
           alignMaxLabel: 'right',
           // 分隔线移动时按当前绘图区宽度重算标签间距。
           interval: props.period
-            ? (index) => {
+            ? (index: number) => {
                 const count = Math.max(2, Math.floor((chart.getWidth() - grid.right) / 94))
                 return index % Math.ceil(rows.length / count) === 0
               }
             : narrow ? 119 : 59,
           showMaxLabel: true,
-          formatter: (label) =>
+          formatter: (label: string) =>
             props.period === 1 && label.length === 10 ? label.slice(5) : label,
         },
       },
@@ -205,14 +207,17 @@ function draw() {
 }
 
 onMounted(() => {
+  if (!root.value) return
   chart = init(root.value)
   // 十字线联动顶部读数，避免浮窗遮挡实体与均线。
-  chart.on('updateAxisPointer', ({ axesInfo }) => {
+  chart.on('updateAxisPointer', (event) => {
+    const {axesInfo} = event as {axesInfo?: {axisDim:string; value:number}[]}
     const index = axesInfo?.find((axis) => axis.axisDim === 'x')?.value
-    cursor.value = Number.isInteger(index) && visible.value[index] ? index : null
+    cursor.value = index != null && Number.isInteger(index) && visible.value[index] ? index : null
   })
   chart.on('globalout', () => { cursor.value = null })
   observer = new ResizeObserver(() => {
+    if (!root.value) return
     if (root.value.clientWidth === chart.getWidth() &&
         root.value.clientHeight === chart.getHeight()) return
     const changed = (root.value.clientWidth < 520) !== (chart.getWidth() < 520)
@@ -275,7 +280,7 @@ onUnmounted(() => {
     <div class="study-values">
       <span v-if="lower === 'VOL'">成交量 {{ formatVolume(row?.volume) }}</span>
       <span v-for="s in studies" :key="s.name"
-        :class="s.name === 'MACD' ? (s.values[active] > 0 ? 'up' : s.values[active] < 0 ? 'down' : '') : 'line-key'"
+        :class="s.name === 'MACD' ? (s.values[active]! > 0 ? 'up' : s.values[active]! < 0 ? 'down' : '') : 'line-key'"
         :style="s.name === 'MACD' ? {} : {color: 'var(--' + s.tone + ')'}">
         {{ s.name }} {{ numeric(s.values[active]) }}
       </span>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeNews, newsAge, newsDay, newsDelay, newsLink, topicImage } from '../src/news.js'
+import { mergeNews, newsAge, newsDay, newsDelay, newsLink, topicImage } from '../src/news.ts'
 
 test('相对时间按分钟更新，跨日满 24 小时显示上海日期', () => {
   const t = Date.parse('2026-12-17T23:56:00+08:00')

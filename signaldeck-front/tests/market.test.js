@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { marketApi } from '../src/api.js'
-import { indexGroups, indices, isIndex, normalizeCodes, listingBoard, barQuery, candles, dailyTrend, points } from '../src/quotes.js'
-import { stocks, price, pct, formatVolume, movingAverage, volumeColor } from '../src/market.js'
+import { marketApi } from '../src/api.ts'
+import { indexGroups, indices, isIndex, normalizeCodes, listingBoard, barQuery, candles, dailyTrend, points } from '../src/quotes.ts'
+import { stocks, price, pct, formatVolume, movingAverage, volumeColor } from '../src/market.ts'
 
 test('三组指数与预览目录一致，指数不使用个股板块和复权参数', () => {
   assert.deepEqual(indexGroups.map(group => group.items.length), [4, 4, 2])

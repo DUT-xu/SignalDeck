@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { createRenderer } from 'vue'
-import { useWatchlist } from '../src/useWatchlist.js'
+import { useWatchlist } from '../src/useWatchlist.ts'
 
 const owner = '1987654321000000001'
 const empty = { owner, initialized: false, items: [], version: 'v1' }

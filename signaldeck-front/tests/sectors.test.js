@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { marketApi } from '../src/api.js'
-import { formatTurnover, formatVolume, pct } from '../src/market.js'
-import { previewSectors, sectorPage } from '../src/sectors.js'
+import { marketApi } from '../src/api.ts'
+import { formatTurnover, formatVolume, pct } from '../src/market.ts'
+import { previewSectors, sectorPage } from '../src/sectors.ts'
 
 const query = { tag: 'cn_concept', sort: 'turnover', order: 'asc', page: 2, size: 6 }
 

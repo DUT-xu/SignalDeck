@@ -30,7 +30,7 @@ class SelectionExplanationLiveTest {
                 new SelectionScore(8,null,metrics,List.of(),List.of(),List.of(),List.of()));
         when(selection.detail("demo",pick.code())).thenReturn(new IndustrySelection.Detail(
                 "demo","000000.TI","2026-01-01",6,pick,List.of()));
-        var mvc = MockMvcBuilders.standaloneSetup(new SelectionController(selection,analysis,db)).build();
+        var mvc = MockMvcBuilders.standaloneSetup(new SelectionController(selection,analysis,db,null)).build();
         var result = mvc.perform(post("/selection/explain")
                 .sessionAttr(UserConstant.USER_LOGIN_STATE,User.builder().id(1L).build())
                 .contentType("application/json").content("{\"runId\":\"demo\",\"code\":\"000000.SH\"}")).andReturn();

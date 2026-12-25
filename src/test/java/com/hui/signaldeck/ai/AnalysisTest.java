@@ -43,6 +43,23 @@ class AnalysisTest {
         assertEquals("趋势稳定", ok.accept("趋势", false) + ok.accept("稳定", true));
     }
 
+    @Test void combinedRequiresFinancialEvidence() {
+        var policy = new AnalysisPolicy("",1,1,1,1);
+        var validator = new SelectionNarrative(Map.of("财报期","2026-3","营收同比","1.96%","MA20","55.94元"));
+        String text = "收盘高于MA20，需继续关注量价变化。";
+        assertNotNull(validator.rejection(text,policy));
+        assertNull(validator.rejection(text+"营收同比1.96%，财报有滞后。",policy));
+        assertNotNull(validator.rejection(text+"营收同比9.96%。",policy));
+        var mixed = new SelectionNarrative(Map.of("财报期","2026-3","归母净利润同比","-5.28%","扣非加权净资产回报率","6.77%"));
+        String report = "归母净利润同比下降5.28%，扣非加权ROE为6.77%。" + text.repeat(29);
+        assertTrue(report.length() > 480);
+        assertNull(mixed.rejection(report,policy));
+        assertEquals("too_long",mixed.rejection(report.repeat(2),policy));
+        assertNotNull(mixed.rejection(report+"利润增长5.28%。",policy));
+        assertNotNull(mixed.rejection(report+"利润下降5.29%。",policy));
+        assertNotNull(mixed.rejection(report+"建议买入。",policy));
+    }
+
     @Test void quotas() {
         var p = new AnalysisPolicy("", 2, 3, 4, 1);
         assertTrue(p.acquire(1,0));
@@ -114,7 +131,9 @@ class AnalysisTest {
             e.getResponseHeaders().add("Content-Type","text/event-stream");
             e.sendResponseHeaders(200,0);
             try (var out = e.getResponseBody()) {
-                for (String part : request.get().contains("行业筛选结果")
+                for (String part : request.get().contains("2025-3")
+                        ? List.of("收盘高于均线，营收同比1.96%。","财报数据滞后，需留意回撤风险。")
+                        : request.get().contains("行业筛选结果")
                         ? List.of("中期均线持续上移。", "仍需留意回撤风险。", "若跌破均线则依据减弱。")
                         : List.of("均线分析与观察条件，短期趋势仍需观察。", "注意风险。")) {
                     out.write(("data: {\"id\":\"test\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + part + "\"}}]}\n\n").getBytes(UTF_8));
@@ -149,7 +168,8 @@ class AnalysisTest {
                     new com.hui.signaldeck.selection.SelectionScore(8,null,METRICS,List.of(),List.of(),List.of(),List.of()));
             when(selection.detail("batch","600519.SH")).thenReturn(new com.hui.signaldeck.service.impl.IndustrySelection.Detail(
                     "batch","886042.TI","2026-01-01",2,pick,List.of()));
-            var api = MockMvcBuilders.standaloneSetup(new SelectionController(selection,controller,db)).build();
+            var combined = mock(com.hui.signaldeck.selection.CombinedSelection.class);
+            var api = MockMvcBuilders.standaloneSetup(new SelectionController(selection,controller,db,combined)).build();
             var call = post("/selection/explain").sessionAttr(UserConstant.USER_LOGIN_STATE,User.builder().id(2L).build())
                     .contentType("application/json").content("{\"runId\":\"batch\",\"code\":\"600519.SH\"}");
             var answer = api.perform(call).andReturn();
@@ -169,6 +189,16 @@ class AnalysisTest {
             var uncached = api.perform(call).andReturn();
             uncached.getAsyncResult(15000);
             assertTrue(uncached.getResponse().getContentAsString(UTF_8).contains("event:done"));
+            var financial = new com.hui.signaldeck.selection.FinancialFacts("2025-10-31",1.96,null,10,1.5,20,List.of());
+            var row = new com.hui.signaldeck.selection.FinancialRanking.Row(pick.code(),pick.name(),1,8,true,financial,null,8,false);
+            var detail = selection.detail("batch",pick.code());
+            when(combined.evidence("batch",pick.code())).thenReturn(new com.hui.signaldeck.selection.CombinedSelection.Evidence(
+                    detail,row,"2025-3"));
+            var mixed = api.perform(post("/selection/explain").sessionAttr(UserConstant.USER_LOGIN_STATE,User.builder().id(3L).build())
+                    .contentType("application/json").content("{\"runId\":\"batch\",\"code\":\"600519.SH\",\"combined\":true}")).andReturn();
+            mixed.getAsyncResult(15000);
+            assertTrue(mixed.getResponse().getContentAsString(UTF_8).contains("营收同比1.96%"));
+            verify(db).saveText(eq("batch"),eq(pick.code()),eq("finance-v2-p1"),contains("财报数据"));
         } finally {
             server.stop(0);
             controller.close();

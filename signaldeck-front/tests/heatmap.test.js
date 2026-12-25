@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { byTurnover, heatLevel, layoutTiles } from '../src/heatmap.js'
-import { matchesSectorQuery, previewSectors, sectorPage } from '../src/sectors.js'
-import { barQuery, candles } from '../src/quotes.js'
+import { byTurnover, heatLevel, layoutTiles } from '../src/heatmap.ts'
+import { matchesSectorQuery, previewSectors, sectorPage } from '../src/sectors.ts'
+import { barQuery, candles } from '../src/quotes.ts'
 
 test('面积只按有效成交额分配，零值、缺失和负数不占位', () => {
   const rows = [20, null, 0, -1, 50, 30, NaN].map((turnover) => ({ turnover }))

@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bands, kdj, macd, rsi } from '../src/indicators.js'
-import { movingAverage } from '../src/market.js'
-import { amplitude, barQuery, followStats } from '../src/quotes.js'
+import { bands, kdj, macd, rsi } from '../src/indicators.ts'
+import { movingAverage } from '../src/market.ts'
+import { amplitude, barQuery, followStats } from '../src/quotes.ts'
 
 const rows = (size, val = i => i + 1) => Array.from({ length: size }, (_, i) => {
   const close = val(i)

@@ -1,4 +1,5 @@
-<script setup>
+<script setup lang="ts">
+import type { SectorQuery, SectorItem, SectorBoard, CandleRow } from './types/ui'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { marketApi } from './api'
@@ -6,17 +7,17 @@ import { color, formatTurnover, formatVolume, pct, price, series } from './marke
 import { barQuery, candles, timestamp } from './quotes'
 
 const Chart = defineAsyncComponent(() => import('./Chart.vue'))
-const props = defineProps({ item: Object, tag: String, preview: Boolean, dark: Boolean, board: Object, boardError: Boolean })
+const props = defineProps<{item: SectorItem; tag: SectorQuery["tag"]; preview: boolean; dark: boolean; board: SectorBoard|null; boardError: boolean}>()
 const emit = defineEmits(['close', 'expired', 'selection'])
-const dialog = ref()
+const dialog = ref<HTMLDialogElement>()
 const period = ref(1)
 const periods = ['日K', '周K', '月K']
 const quote = ref(props.item)
-const rows = ref([])
+const rows = ref<CandleRow[]>([])
 const quoteError = ref(false)
 const historyStatus = ref('loading')
 const hasPrice = computed(() => Number.isFinite(quote.value.price))
-let detailRequest, historyRequest, lastHistory = 0
+let detailRequest: AbortController | null | undefined, historyRequest: AbortController | null | undefined, lastHistory = 0
 
 // 保留点击时的板块代码。后台刷新导致排名变化时，详情不会跟着列表行号切换。
 async function refreshDetail() {
@@ -36,7 +37,7 @@ async function refreshDetail() {
     quoteError.value = false
   } catch (error) {
     if (controller.signal.aborted) return
-    if (error.message === 'expired') return emit('expired')
+    if ((error as Error).message === 'expired') return emit('expired')
     quoteError.value = true
   } finally {
     detailRequest = null
@@ -46,7 +47,7 @@ async function refreshDetail() {
 async function loadBars(quiet = false) {
   historyRequest?.abort()
   if (props.preview) {
-    rows.value = series(props.item, period.value)
+    rows.value = series(props.item as SectorItem & {price:number; change:number}, period.value)
     historyStatus.value = ''
     return
   }
@@ -65,7 +66,7 @@ async function loadBars(quiet = false) {
     lastHistory = Date.now()
   } catch (error) {
     if (controller.signal.aborted) return
-    if (error.message === 'expired') return emit('expired')
+    if ((error as Error).message === 'expired') return emit('expired')
     historyStatus.value = 'error'
   } finally {
     if (historyRequest === controller) historyRequest = null
@@ -82,6 +83,7 @@ watch(() => props.board, () => {
   if (!historyRequest && Date.now() - lastHistory >= 300000) loadBars(true)
 })
 onMounted(() => {
+  if (!dialog.value) return
   dialog.value.showModal()
   refreshDetail()
   loadBars()
@@ -93,13 +95,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="sector-title" @close="emit('close')" @click.self="dialog.close()">
+  <dialog ref="dialog" aria-labelledby="sector-title" @close="emit('close')" @click.self="dialog?.close()">
     <div class="detail prices">
       <div class="detail-title">
         <h2 id="sector-title">{{ quote.name }}
           <small>{{ tag === 'industry' ? '行业' : '概念' }} · {{ preview ? '模拟数据' : quote.code }}</small>
         </h2>
-        <button aria-label="关闭板块详情" autofocus @click="dialog.close()"><X :size="21" /></button>
+        <button aria-label="关闭板块详情" autofocus @click="dialog?.close()"><X :size="21" /></button>
       </div>
       <div class="detail-stats">
         <div :class="color(quote)">
@@ -126,10 +128,10 @@ onUnmounted(() => {
       </Chart>
       <div v-if="!preview" class="chart-meta" role="status">
         <span v-if="quote.time">快照 {{ timestamp(quote.time) }}</span>
-        <span v-if="rows.length">K 线截至 {{ rows.at(-1).label }}</span>
+        <span v-if="rows.length">K 线截至 {{ rows.at(-1)!.label }}</span>
         <span v-if="rows.some(r => r.partial)">含未完成或缺失数据的周期</span>
         <button v-if="quoteError" class="stale" @click="refreshDetail">报价未更新，点击重试</button>
-        <span v-else-if="quote.stale || (board.stale && quote === item)" class="stale">缓存行情</span>
+        <span v-else-if="quote.stale || (board?.stale && quote === item)" class="stale">缓存行情</span>
         <button v-if="historyStatus === 'error' && rows.length" class="stale" @click="loadBars(true)">走势未更新，点击重试</button>
       </div>
     </div>

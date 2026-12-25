@@ -1,4 +1,5 @@
-<script setup>
+<script setup lang="ts">
+import type { SectorQuery, SectorItem, SectorBoard } from './types/ui'
 import { computed, ref } from 'vue'
 import { ChevronLeft, ChevronRight, List, PanelsTopLeft } from 'lucide-vue-next'
 import SectorHeatmap from './SectorHeatmap.vue'
@@ -8,16 +9,11 @@ import { color, formatTurnover, formatVolume, pct, price } from './market'
 import { timestamp } from './quotes'
 import { matchesSectorQuery } from './sectors'
 
-const props = defineProps({
-  data: Object,
-  status: String,
-  preview: Boolean,
-  dark: Boolean,
-})
-const query = defineModel('query', { required: true })
-const heatmap = defineModel('heatmap', { required: true })
+const props = defineProps<{data: SectorBoard | null; status?: string; preview: boolean; dark: boolean}>()
+const query = defineModel<SectorQuery>('query', { required: true })
+const heatmap = defineModel<boolean>('heatmap', { required: true })
 const mapLimit = ref(window.matchMedia('(max-width: 680px)').matches ? 10 : 30)
-const selected = ref(null)
+const selected = ref<SectorItem | null>(null)
 defineEmits(['retry', 'expired', 'selection'])
 
 const tags = { industry: '行业', cn_concept: '概念' }
@@ -38,18 +34,18 @@ const pages = computed(() => {
 })
 const snapshot = computed(() => {
   // 报价来自不同批次时，按当前页最早的快照时间标注。
-  const times = props.data?.items.map((item) => item.time).filter(Number.isFinite)
+  const times = props.data?.items.map((item) => item.time).filter((n): n is number => Number.isFinite(n))
   return times?.length ? timestamp(Math.min(...times)) : ''
 })
 
-function changeTag(tag) {
+function changeTag(tag: SectorQuery["tag"]) {
   if (tag !== query.value.tag) query.value = { ...query.value, tag, page: 1 }
 }
-function sortBy(sort) {
+function sortBy(sort: SectorQuery["sort"]) {
   const order = query.value.sort === sort && query.value.order === 'desc' ? 'asc' : 'desc'
   query.value = { ...query.value, sort, order, page: 1 }
 }
-function go(page) {
+function go(page: number) {
   if (page >= 1 && page <= pageCount.value && page !== query.value.page)
     query.value = { ...query.value, page }
 }
@@ -79,14 +75,14 @@ function go(page) {
         </button>
       </div>
     </div>
-    <div v-if="beforeQuotes || (current && (data.stale || status === 'error' || data.unavailableCount))" class="sector-notice" role="status">
+    <div v-if="beforeQuotes || (current && data && (data.stale || status === 'error' || data.unavailableCount))" class="sector-notice" role="status">
       <span v-if="beforeQuotes" class="waiting">{{ heatmap ? '暂无最新报价，成交额更新后自动显示热力图。' : '暂无最新报价，按代码展示昨收点位。报价更新后自动恢复排行。' }}</span>
       <span v-if="current && status === 'error'">更新失败，正在显示上次行情。<button @click="$emit('retry')">重试</button></span>
-      <span v-else-if="current && data.stale">当前显示缓存行情</span>
-      <span v-if="current && data.unavailableCount">{{ data.unavailableCount }} 个板块暂无报价，未参与排名</span>
+      <span v-else-if="current && data && data.stale">当前显示缓存行情</span>
+      <span v-if="current && data && data.unavailableCount">{{ data.unavailableCount }} 个板块暂无报价，未参与排名</span>
     </div>
     <SectorHeatmap
-      v-if="heatmap && current && data.items.length"
+      v-if="heatmap && current && data && data.items.length"
       v-model:limit="mapLimit"
       :items="data.items"
       :tag="query.tag"
@@ -119,7 +115,7 @@ function go(page) {
           <th v-if="!beforeQuotes" class="qty">成交量</th>
         </tr>
       </thead>
-      <tbody v-if="current && data.items.length">
+      <tbody v-if="current && data && data.items.length">
         <tr v-for="(item, i) in data.items" :key="item.code" @click="selected = item">
           <td class="rank">{{ offset + i + 1 }}</td>
           <th scope="row" class="name">
@@ -138,14 +134,14 @@ function go(page) {
         </tr>
       </tbody>
     </table>
-    <div v-if="!current || !data.items.length" class="sector-message" :class="{ 'with-pager': pageCount }" role="status">
+    <div v-if="!current || !data?.items.length" class="sector-message" :class="{ 'with-pager': pageCount }" role="status">
       <template v-if="status === 'error'">
         暂时无法获取板块行情。<button @click="$emit('retry')">重新加载</button>
       </template>
       <template v-else-if="!current">正在加载板块行情…</template>
       <template v-else>暂无板块行情</template>
     </div>
-    <div v-if="pageCount" class="sector-pages" role="group" aria-label="板块分页">
+    <div v-if="pageCount && data" class="sector-pages" role="group" aria-label="板块分页">
       <small aria-live="polite">共 {{ data.total }} 个板块</small>
       <button aria-label="上一页" :disabled="query.page === 1" @click="go(query.page - 1)">
         <ChevronLeft :size="16" />
@@ -156,7 +152,7 @@ function go(page) {
         </button>
         <span v-else class="number" aria-hidden="true">…</span>
       </template>
-      <select aria-label="选择板块页码" :value="query.page" @change="go(Number($event.target.value))">
+      <select aria-label="选择板块页码" :value="query.page" @change="go(Number(($event.target as HTMLSelectElement).value))">
         <option v-for="page in pageCount" :key="page" :value="page">{{ page }} / {{ pageCount }}</option>
       </select>
       <button aria-label="下一页" :disabled="query.page === pageCount" @click="go(query.page + 1)">

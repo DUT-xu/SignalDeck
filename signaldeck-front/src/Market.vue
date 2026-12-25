@@ -1,4 +1,6 @@
-<script setup>
+<script setup lang="ts">
+import type { LoginUser } from './types/account'
+import type { StockId } from './types/ui'
 import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
 import {
   Search,
@@ -34,21 +36,22 @@ const Chart = defineAsyncComponent(() => import('./Chart.vue'))
 const NewsCenter = defineAsyncComponent(() => import('./NewsCenter.vue'))
 const TechnicalAnalysis = defineAsyncComponent(() => import('./TechnicalAnalysis.vue'))
 const IndustrySelection = defineAsyncComponent(() => import('./IndustrySelection.vue'))
+const StrategyValidation = defineAsyncComponent(() => import('./StrategyValidation.vue'))
 const insight = ref('个股分析')
 const industry = ref('')
-const analysisTarget = ref(null)
-function openIndustry(code) {
+const analysisTarget = ref<StockId|null>(null)
+function openIndustry(code: string) {
   industry.value = code
   insight.value = '板块选股'
   switchTab('AI洞察')
   window.scrollTo(0, 0)
 }
-function analyzePick(stock) {
+function analyzePick(stock: StockId) {
   analysisTarget.value = { code: stock.code, name: stock.name, industry: stock.industry }
   insight.value = '个股分析'
   window.scrollTo(0, 0)
 }
-const props = defineProps(['user'])
+const props = defineProps<{ user: LoginUser | null }>()
 const emit = defineEmits(['logout', 'expired'])
 const {
   preview,
@@ -98,14 +101,18 @@ const {
   startDrag, move, stopDrag, reset, resizeKey,
 } = useMarketLayout(panel, watching, selected)
 const split = computed(() => watching.value && selected.value && !expanded.value)
-const inWatchlist = computed(() => watched.value.includes(selected.value?.code))
-const follow = computed(() => records.value[selected.value?.code])
-const performance = computed(() => follow.value && followStats(follow.value, selected.value.price))
+const inWatchlist = computed(() => !!selected.value && watched.value.includes(selected.value.code))
+const follow = computed(() => selected.value ? records.value[selected.value.code] : undefined)
+const performance = computed(() => follow.value && followStats(follow.value, selected.value!.price))
 const stockDetail = computed(() => watching.value && selected.value && selected.value.industry !== '指数'
   && !isIndex(selected.value.code))
-const editor = ref()
-const draft = ref(null)
-async function edit(s) {
+const editor = ref<HTMLDialogElement>()
+const draft = ref<{name:string; thscode:string; remark:string; pinned:boolean; version:string} | null>(null)
+function canMove(code: string, target: number) {
+  const neighbor = matches.value[target]
+  return !!neighbor && records.value[neighbor.code]?.pinned === records.value[code]?.pinned
+}
+async function edit(s: StockId) {
   const item = records.value[s.code]
   if (!item) return
   draft.value = { name: s.name, thscode: s.code, remark: item.remark || '', pinned: item.pinned, version: version.value }
@@ -113,7 +120,7 @@ async function edit(s) {
   editor.value?.showModal()
 }
 async function saveEdit() {
-  const { version, thscode, pinned, remark } = draft.value
+  const { version, thscode, pinned, remark } = draft.value!
   if (await syncWatch('edit', { version, thscode, pinned, remark })) editor.value?.close()
 }
 const { draggingCode, insertion, begin, update, finish, cancel } =
@@ -125,13 +132,13 @@ const failed = computed(() =>
     : status.overview === 'error',
 )
 const partial = computed(() => (stockDetail.value ? chartRows.value.slice(-60) : chartRows.value).some(r => r.partial))
-function open(name) {
+function open(name: string) {
   panel.value = panel.value === name ? '' : name
   query.value = ''
 }
 function submitSearch() {
   if (query.value.trim() && matches.value.length && !status.search)
-    select(matches.value[0])
+    select(matches.value[0]!)
 }
 </script>
 <template>
@@ -241,15 +248,15 @@ function submitSearch() {
               </button>
               <div class="watch-tools" v-if="panel === '管理自选股' && !query.trim() && records[s.code]">
                 <button v-for="step in [-1, 1]" :key="step"
-                  :disabled="watchLocked || records[matches[i + step]?.code]?.pinned !== records[s.code].pinned"
+                  :disabled="watchLocked || !canMove(s.code, i + step)"
                   :aria-label="(step < 0 ? '上移' : '下移') + s.name" :title="step < 0 ? '上移' : '下移'"
                   @click="moveStock(s.code, step)">
                   <component :is="step < 0 ? ArrowUp : ArrowDown" :size="15" />
                 </button>
-                <button :class="{ active: records[s.code].pinned }" :disabled="watchLocked"
-                  :aria-label="(records[s.code].pinned ? '取消置顶' : '置顶') + s.name"
-                  :title="records[s.code].pinned ? '取消置顶' : '置顶'" @click="pin(s.code)">
-                  <Pin :size="15" :fill="records[s.code].pinned ? 'currentColor' : 'none'" />
+                <button :class="{ active: records[s.code]!.pinned }" :disabled="watchLocked"
+                  :aria-label="(records[s.code]!.pinned ? '取消置顶' : '置顶') + s.name"
+                  :title="records[s.code]!.pinned ? '取消置顶' : '置顶'" @click="pin(s.code)">
+                  <Pin :size="15" :fill="records[s.code]!.pinned ? 'currentColor' : 'none'" />
                 </button>
                 <button :disabled="watchLocked" :aria-label="'编辑备注' + s.name" title="编辑备注" @click="edit(s)">
                   <PencilLine :size="15" />
@@ -281,13 +288,14 @@ function submitSearch() {
     </header>
     <NewsCenter v-if="tab === '资讯'" :preview="preview" @expired="emit('expired')" />
     <div v-if="tab === 'AI洞察'" class="wrap insight-switch" role="group" aria-label="洞察类型">
-      <button v-for="item in ['个股分析','板块选股']" :key="item" :aria-pressed="insight === item"
+      <button v-for="item in ['个股分析','板块选股','策略验证']" :key="item" :aria-pressed="insight === item"
         @click="insight = item">{{ item }}</button>
     </div>
     <IndustrySelection v-if="tab === 'AI洞察' && insight === '板块选股'" v-model:industry="industry"
       :preview="preview" :stocks="list" :dark="dark" :add-to-watchlist="addToWatchlist"
       :watch-locked="watchLocked" :watch-full="watchFull" :watch-error="watchError"
       @retry-watch="syncWatch()" @expired="emit('expired')" @analyze="analyzePick" />
+    <StrategyValidation v-else-if="tab === 'AI洞察' && insight === '策略验证'" :preview="preview" :dark="dark" @expired="emit('expired')" />
     <TechnicalAnalysis v-else-if="tab === 'AI洞察'" :initial-stock="analysisTarget" :preview="preview" :stocks="list" :dark="dark"
       @stock-name="rememberName"
       :add-to-watchlist="addToWatchlist" :watch-locked="watchLocked" :watch-full="watchFull"
@@ -332,7 +340,7 @@ function submitSearch() {
         <button
           v-for="s in overview"
           :key="s.code"
-          :aria-pressed="selected.code === s.code"
+          :aria-pressed="selected!.code === s.code"
           @click="select(s)"
         >
           <span class="index-name">
@@ -344,7 +352,7 @@ function submitSearch() {
             <span class="index-change" :class="color(s)">
               <b>{{ pct(s) }}</b>
               <span v-if="Number.isFinite(s.delta)" class="delta">
-                {{ s.delta > 0 ? '+' : '' }}{{ price(s.delta) }}
+                {{ s.delta! > 0 ? '+' : '' }}{{ price(s.delta) }}
               </span>
             </span>
           </span>
@@ -384,7 +392,7 @@ function submitSearch() {
             :data-code="s.code"
             @click="select(s, '自选股')"
             :title="timestamp(s.time)"
-            :aria-pressed="selected.code === s.code"
+            :aria-pressed="selected!.code === s.code"
           >
             <span class="stock-label">
               <span class="stock-name" :title="s.name">
@@ -483,7 +491,7 @@ function submitSearch() {
           </div>
           <StockFacts v-if="stockDetail" :stock="selected" :valuation="valuation" />
           <Chart
-            :detail="stockDetail"
+            :detail="!!stockDetail"
             :stock="selected"
             :period="period"
             :rows="chartRows"
@@ -502,7 +510,7 @@ function submitSearch() {
             </button>
           </Chart>
           <div v-if="watching && inWatchlist" class="industry-detail">
-            <div v-if="performance" class="follow-summary">
+            <div v-if="performance && follow" class="follow-summary">
               <span :title="follow.followPrice == null ? '加入时没有可用价格，无法计算涨跌幅' : '最新快照相对加入价格的涨跌幅，未计分红、送转或交易费用'">
                 关注以来 <b :class="color(performance)">{{ pct(performance) }}</b>
               </span>
@@ -558,7 +566,7 @@ function submitSearch() {
     <dialog ref="editor" class="watch-editor" aria-labelledby="edit-title" @click.stop @close="draft = null">
       <form v-if="draft" @submit.prevent="saveEdit">
         <h3 id="edit-title">{{ draft.name }} <small>{{ draft.thscode }}</small>
-          <button type="button" aria-label="关闭备注" @click="editor.close()"><X :size="18" /></button>
+          <button type="button" aria-label="关闭备注" @click="editor?.close()"><X :size="18" /></button>
         </h3>
         <label for="watch-note">自选备注</label>
         <textarea id="watch-note" autofocus v-model="draft.remark" rows="5" maxlength="500"
@@ -570,7 +578,7 @@ function submitSearch() {
         <p v-if="watchError" class="notice" role="alert">{{ watchError }}</p>
         <p v-if="version !== draft.version" class="notice">列表已更新，请重新打开备注核对。</p>
         <div class="editor-actions">
-          <button type="button" @click="editor.close()">取消</button>
+          <button type="button" @click="editor?.close()">取消</button>
           <button type="submit" :disabled="watchLocked || version !== draft.version">保存</button>
         </div>
       </form>

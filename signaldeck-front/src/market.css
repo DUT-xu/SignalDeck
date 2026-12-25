@@ -57,6 +57,9 @@
 }
 .market .wrap { width: min(94%, 1440px); margin: auto }
 .insight-switch { display: flex; gap: 28px; font-size: 18px; color: var(--muted) }
+@media (max-width: 400px) {
+  .insight-switch { font-size: 16px; gap: 20px }
+}
 .insight-switch button { padding: 22px 0 13px; border-bottom: 3px solid transparent }
 .insight-switch button[aria-pressed=true] { color: var(--ink); font-weight: 700; border-color: var(--blue) }
 .bar, .profile, .search, .market nav, .summary, .summary-actions, .indices button,
@@ -677,4 +680,12 @@ button.row:focus-visible { outline-offset: -3px }
   .tabs { margin-left: 0 }
   .averages, .readout { font-size: 11px; gap: 5px 10px }
   .chart-meta { font-size: 11px }
+}
+.market .typing-caret::after {
+  content: ''; display: inline-block; width: 2px; height: 1em;
+  background: var(--blue); vertical-align: -.12em; margin-left: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .market .typing-caret::after { animation: typing-blink 1s steps(2, end) infinite }
+  @keyframes typing-blink { 50% { opacity: .35 } }
 }
