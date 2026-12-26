@@ -1,0 +1,47 @@
+{
+  "description": "离线合成数据。仅包含被测函数读取的字段，不能作为实时行情或接口完整响应。",
+  "candles": [
+    { "candle": [12, 11, 10, 13], "color": "down" },
+    { "candle": [11, 12, 10, 13], "color": "up" },
+    { "candle": [11, 11, 10, 13], "color": "flat" },
+    { "candle": ["-", "-", "-", "-"], "color": "flat" }
+  ],
+  "average": {
+    "close": [10, 12, "-", 14, 16],
+    "size": 2,
+    "expected": [null, 11, null, null, 15]
+  },
+  "heatmap": {
+    "input": [
+      { "code": "C", "turnover": 8 },
+      { "code": "B", "turnover": 8 },
+      { "code": "D", "turnover": null },
+      { "code": "E", "turnover": 0 },
+      { "code": "A", "turnover": 13 }
+    ],
+    "expected": ["A", "B", "C"]
+  },
+  "news": {
+    "current": [{ "id": "A", "time": 1, "title": "初稿" }],
+    "incoming": [
+      { "id": "A", "time": 2, "title": "更正", "seq": "9007199254740993" },
+      { "id": "B", "time": 3, "title": "新消息", "seq": "9007199254740994" }
+    ],
+    "expected": [["新消息", "9007199254740994"], ["更正", "9007199254740993"]]
+  },
+  "finance": {
+    "facts": { "revenue": null, "profit": -5, "roe": 0, "debt": 40, "cashRatio": null, "notes": [] },
+    "medians": { "profit": -20 },
+    "expected": { "strengths": [], "risks": ["归母净利润同比下降 5.00%"] }
+  },
+  "selection": {
+    "cutoff": "2026-12-18T15:15:00+08:00",
+    "published": "2026-12-17",
+    "expected": ["已更新", "待检查"]
+  },
+  "stream": {
+    "partial": "event: delta\ndata: \"量能持平\"\n\n",
+    "end": "event: done\ndata: 完成\n\n",
+    "expected": [["delta", "量能持平"], ["done", "完成"]]
+  }
+}

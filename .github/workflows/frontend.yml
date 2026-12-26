@@ -1,0 +1,32 @@
+name: Frontend
+
+on:
+  pull_request:
+    paths:
+      - 'signaldeck-front/**'
+      - '.github/workflows/frontend.yml'
+  push:
+    paths:
+      - 'signaldeck-front/**'
+      - '.github/workflows/frontend.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: signaldeck-front
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: signaldeck-front/package-lock.json
+      - run: npm ci
+      - run: npm run check

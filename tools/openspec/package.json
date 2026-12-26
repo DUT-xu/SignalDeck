@@ -1,0 +1,7 @@
+{
+  "name": "signaldeck-openspec",
+  "private": true,
+  "devDependencies": {
+    "@fission-ai/openspec": "2.4.2"
+  }
+}

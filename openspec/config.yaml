@@ -1,0 +1,26 @@
+schema: spec-driven
+
+context: |
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  SignalDeck 是 A 股研究应用。先读 AGENTS.md、docs/README.md 和相关领域页。
+  openspec/specs 记录可验收行为，docs/domain 保留术语、算法推导、实现和测试入口。
+  Java 17、Spring Boot、MyBatis-Flex、MySQL、Caffeine、LangChain4j。前端 Vue 3、TypeScript、ECharts。
+  以完整证券代码区分标的，按上海时区判断交易日，明确复权和单位。历史信号只能使用当时已知信息。
+  缺失数据不得按零处理。AI 只解释已有证据。不得附带密钥、账号资料、个人备注或本地配置内容。
+skillsScope: project
+rules:
+  proposal:
+    - 列出目标、非目标、受影响的能力和规则编号，区分当前行为与目标。
+  specs:
+    - 标题保留领域编号和名称，修改时复制完整原要求及仍适用的场景。新规则使用唯一编号并同步领域页。
+    - 用具体输入和可观察结果覆盖正常、边界、失败或降级情形。避免把计划中能力写为现状。
+  design:
+    - 按需核对接口类型、权限、缓存、时间边界、历史版本、表结构及回滚策略。
+  tasks:
+    - 按 docs/standards/verification.md 列出关联测试、文档同步和验收任务，标明外部调用范围。
+operations:
+  archive:
+    guidance:
+      - 核对实际测试结果、未验证项和领域编号，归档后运行 node tools/openspec/check.mjs。
