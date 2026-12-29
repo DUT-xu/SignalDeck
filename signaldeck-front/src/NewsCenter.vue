@@ -1,22 +1,23 @@
 <script setup lang="ts">
-import type { Instrument, Channel, NewsDetail } from './types/market'
-import type { Headline, Amount } from './types/ui'
+import type { Instrument, NewsDetail } from './types/market'
+import type { Headline, Amount, NewsChannel, StockId } from './types/ui'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   Activity, AlignLeft, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight,
-  FileText, Flame, Layers, List, Newspaper, Radio, RefreshCw, Search, X,
+  FileText, Flame, Layers, List, Newspaper, Radio, RefreshCw, Search, Star, X,
 } from 'lucide-vue-next'
 import { marketApi } from './api'
 import { isIndex } from './quotes'
 import { newsAge, newsDay, newsLink, newsTime, plainNews } from './news'
 import { useNews } from './useNews'
+import { openWatchUpdates } from './useWatchlist'
 import TopicCover from './TopicCover.vue'
 
-const props = defineProps({ preview: Boolean })
-const emit = defineEmits(['expired'])
+const props = defineProps<{ preview: boolean; stocks: StockId[]; syncing: boolean; watchError: string }>()
+const emit = defineEmits<{ expired: []; sync: []; manage: []; 'stock-name': [code: string, name: string] }>()
 const expire = () => emit('expired')
-const labels = { flash: '7×24 快讯', moves: '市场异动', notices: '公司公告', topics: '热点专题' }
-const icons = { flash: Radio, moves: Activity, notices: FileText, topics: Layers }
+const labels = { flash: '7×24 快讯', watch: '自选资讯', moves: '市场异动', notices: '公司公告', topics: '热点专题' }
+const icons = { flash: Radio, watch: Star, moves: Activity, notices: FileText, topics: Layers }
 const compact = ref(false)
 // 相对时间只更新本地时钟，不增加资讯请求。
 const now = ref(Date.now())
@@ -31,14 +32,15 @@ function dayLabel(ms: number | null) {
   if (day.slice(0, 4) !== today.slice(0, 4)) return day
   return (day === today ? '今天 · ' : '') + dateFormat.format(ms!).replace('周', ' 周')
 }
-const channel = defineModel<Channel>('channel', { required: true })
-const { changeChannel, date, stock, visible, more, truncated, filterable,
-  sideChannel, sidebar, updated, busy, error, load, loadMore } = useNews(props.preview, expire, channel)
+const channel = defineModel<NewsChannel>('channel', { required: true })
+const members = computed(() => props.stocks.filter(s => s.industry !== '指数' && !isIndex(s.code)))
+const { changeChannel, date, stock, selected, partial, visible, more, truncated, filterable,
+  sideChannel, sidebar, updated, busy, error, load, loadMore } = useNews(props.preview, expire, channel, members)
 const query = ref('')
 const results = ref<Instrument[]>([])
 const hint = ref('')
 const dialog = ref<HTMLDialogElement>()
-const reading = ref<(Headline & { type: Channel }) | null>(null)
+const reading = ref<(Headline & { type: NewsChannel }) | null>(null)
 const detail = ref<NewsDetail | null>(null)
 const detailState = ref('')
 const original = computed(() => newsLink(reading.value?.url))
@@ -46,6 +48,62 @@ const original = computed(() => newsLink(reading.value?.url))
 const byStock = computed(() => channel.value === 'notices' && !!stock.value)
 const dated = computed(() => channel.value === 'topics' || byStock.value)
 let detailRequest: AbortController | undefined
+
+function refresh() {
+  if (channel.value === 'watch') emit('sync')
+  load(channel.value === 'flash' || channel.value === 'watch' ? 'update' : 'reset')
+}
+
+// 自选版本核对独立于资讯刷新。只在自选资讯前台运行，复用父组件的账号校验与写入锁。
+watch(channel, (value, _, cleanup) => {
+  if (value !== 'watch' || props.preview) return
+  let timer: number
+  function sync() {
+    clearTimeout(timer)
+    if (document.hidden) return
+    emit('sync')
+    timer = setTimeout(sync, 30000)
+  }
+  sync()
+  const updates = openWatchUpdates()
+  if (updates) updates.onmessage = event => {
+    if (event.data === 'changed') sync()
+  }
+  document.addEventListener('visibilitychange', sync)
+  cleanup(() => {
+    updates?.close()
+    clearTimeout(timer)
+    document.removeEventListener('visibilitychange', sync)
+  })
+}, { immediate: true })
+
+// 排序、置顶及名称补齐不改变成员。移除正在阅读的标的时，不保留其旧详情。
+const memberKey = computed(() => channel.value === 'watch'
+  ? members.value.map(s => s.code).sort().join(',') : '')
+watch(memberKey, async (key, _, cleanup) => {
+  const related = reading.value?.related
+  if (related && !related.some(s => members.value.some(m => m.code === s.code))) {
+    detailRequest?.abort()
+    dialog.value?.close()
+    reading.value = null
+  }
+  if (!key || props.preview) return
+  const codes = members.value.filter(s => !s.name || s.name === s.code).map(s => s.code)
+  if (!codes.length) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  try {
+    const data = await marketApi('quotes', { codes: codes.join(',') }, request.signal)
+    if (!request.signal.aborted) {
+      for (const item of data.items) {
+        if (item.name && item.name !== item.thscode) emit('stock-name', item.thscode, item.name)
+      }
+    }
+  } catch (e) {
+    if (!request.signal.aborted && (e as Error).message === 'expired') expire()
+    // 名称缺失时仍可按代码匹配或选中单股。
+  }
+}, { immediate: true })
 
 function choose(item: Instrument | null) {
   stock.value = item
@@ -75,9 +133,10 @@ watch(query, (value, _, cleanup) => {
   cleanup(() => { clearTimeout(delay); request.abort() })
 })
 
-function stamp(item: Headline, type: Channel) {
+function stamp(item: Headline, type: NewsChannel) {
   if (!item.time) return '—'
   if (type === 'topics') return newsAge(item.time, now.value)
+  if (item.official) return '公告日'
   if (type === 'notices' && byStock.value) return newsDay(item.time)
   return newsTime(item.time)
 }
@@ -86,7 +145,7 @@ function excerpt(item: Headline) {
   return item.summary.replaceAll('->', ' → ')
 }
 // 先用列表摘要打开弹窗。侧栏与主栏可能来自不同频道，详情类型以被点击的条目为准。
-async function read(item: Headline, type: Channel) {
+async function read(item: Headline, type: NewsChannel) {
   detailRequest?.abort()
   reading.value = { ...item, type }
   detail.value = null
@@ -99,7 +158,7 @@ async function read(item: Headline, type: Channel) {
   detailRequest = request
   detailState.value = 'loading'
   try {
-    const kind = type === 'notices' && byStock.value ? 'notice' : 'article'
+    const kind = item.official || (type === 'notices' && byStock.value) ? 'notice' : 'article'
     const result = await marketApi('news/detail', { kind, id: item.detailId }, request.signal)
     if (request.signal.aborted) return
     // 公告解读可能包含 HTML，只把提取后的文本交给模板渲染。
@@ -131,7 +190,7 @@ onUnmounted(() => {
             <List :size="16" /><span>标题</span>
           </button>
         </div>
-        <button v-if="!preview" :disabled="busy" @click="load(channel === 'flash' ? 'update' : 'reset')">
+        <button v-if="!preview" :disabled="busy" @click="refresh">
           <RefreshCw :size="16" :class="{ rotating: busy }" /> 刷新
         </button>
       </div>
@@ -142,6 +201,19 @@ onUnmounted(() => {
           <button v-for="(name, key) in labels" :key="key" :aria-pressed="channel === key"
             @click="changeChannel(key)"><component :is="icons[key]" :size="17" />{{ name }}</button>
         </div>
+        <div v-if="channel === 'watch'" class="filters watch-filters">
+          <select v-model="selected" aria-label="筛选自选股" :disabled="!members.length">
+            <option value="">全部自选 · {{ members.length }} 只</option>
+            <option v-for="s in members" :key="s.code" :value="s.code">
+              {{ s.name === s.code ? s.code : s.name + '  ' + s.code }}
+            </option>
+          </select>
+          <span>{{ selected ? '相关快讯、当日异动和正式公告' : '按名称和代码匹配，选择单股可看正式公告' }}</span>
+          <button @click.stop="emit('manage')">管理自选</button>
+        </div>
+        <p v-if="channel === 'watch' && watchError" class="message warning" role="alert">
+          {{ watchError }} <button :disabled="syncing" @click="emit('sync')">重试</button>
+        </p>
         <div v-if="filterable && !preview" class="filters">
           <input v-if="channel === 'moves'" type="date" :value="date" :max="newsDay()" aria-label="异动日期"
             @change="date = ($event.target as HTMLInputElement).value || newsDay()" />
@@ -158,13 +230,17 @@ onUnmounted(() => {
           </div>
         </div>
         <p v-if="truncated" class="message">当前结果仅包含部分异动，可按个股筛选查看更多。</p>
-        <p v-if="error" role="status" class="message warning">资讯暂时无法更新。<button @click="load(error)">重试</button></p>
-        <div v-if="!visible.length && busy" class="loading" role="status" aria-label="正在加载资讯">
+        <p v-if="error" role="status" class="message warning">{{ partial ? '部分资讯未能更新。' : '资讯暂时无法更新。' }}<button @click="load(error)">重试</button></p>
+        <div v-if="channel === 'watch' && !members.length" class="blank" role="status">
+          <Star :size="32" :stroke-width="1.5" />
+          {{ syncing ? '正在同步自选股…' : watchError ? '暂未获取自选股' : props.stocks.length ? '自选资讯仅支持 A 股，请添加股票' : '还没有自选股，添加后即可查看相关资讯' }}
+        </div>
+        <div v-else-if="!visible.length && busy" class="loading" role="status" aria-label="正在加载资讯">
           <div v-for="n in 5" :key="n"></div>
         </div>
         <div v-else-if="!visible.length && !error" class="blank" role="status">
           <Newspaper :size="32" :stroke-width="1.5" />
-          {{ channel === 'moves' ? '当天暂无 A 股异动，可选择其他日期' : '暂无相关资讯' }}
+          {{ channel === 'moves' ? '当天暂无 A 股异动，可选择其他日期' : channel === 'watch' && more ? '已加载的资讯中暂无匹配，可加载更多或选择单只股票' : '暂无相关资讯' }}
         </div>
         <div v-else class="articles" :class="{ dated, compact, topics: channel === 'topics' }">
           <template v-for="(item, i) in visible" :key="item.id">
@@ -179,6 +255,10 @@ onUnmounted(() => {
             <button v-else class="story" aria-haspopup="dialog" @click="read(item, channel)">
               <time v-if="channel !== 'topics'">{{ stamp(item, channel) }}</time>
               <span class="story-text">
+                <span v-if="item.related" class="related">
+                  <span v-for="s in item.related.slice(0, 3)" :key="s.code" :title="s.code">{{ s.name }}</span>
+                  <span v-if="item.related.length > 3">等 {{ item.related.length }} 只</span>
+                </span>
                 <strong><em v-if="channel !== 'topics' && (item.label || item.important)">{{ item.label || '重点' }}</em>{{ item.title }}</strong>
                 <span v-if="!compact && excerpt(item)" class="excerpt">{{ excerpt(item) }}</span>
                 <span v-if="channel === 'topics'" class="topic-meta">
@@ -227,7 +307,7 @@ onUnmounted(() => {
         </div>
         <h2 id="story-title">{{ detail?.title || reading.title }}</h2>
         <small>{{ preview ? '模拟资讯' : detail?.source || '同花顺' }}
-          <template v-if="reading.time">&#x3000;{{ newsDay(reading.time) }} {{ reading.type === 'notices' && byStock ? '' : newsTime(reading.time) }}</template>
+          <template v-if="reading.time">&#x3000;{{ newsDay(reading.time) }} {{ reading.official || (reading.type === 'notices' && byStock) ? '' : newsTime(reading.time) }}</template>
         </small>
         <p class="body">{{ detail?.content || excerpt(reading) || (detailState === 'loading' ? '正在加载…' : original ? '暂无摘要，请查看原文。' : reading.summary || '暂无更多内容') }}</p>
         <p v-if="detailState === 'error'" class="message">详情暂不可用。<button @click="read(reading, reading.type)">重试</button></p>
@@ -293,7 +373,7 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
-.company, .filters input[type=date], .chosen {
+.company, .filters input[type=date], .chosen, .watch-filters select {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -306,6 +386,11 @@ onUnmounted(() => {
 .company input { width: 164px; min-width: 0; color: var(--ink); outline: 0 }
 .company:focus-within { border-color: var(--blue) }
 .chosen { color: var(--blue); background: var(--soft) }
+.watch-filters { gap: 12px }
+.watch-filters select { max-width: 65%; cursor: pointer; font: inherit }
+.watch-filters span { margin-right: auto }
+.watch-filters button { color: var(--blue); font-weight: 500 }
+.related { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 4px; color: var(--blue); font-size: 13px; font-weight: 600 }
 .matches {
   position: absolute;
   right: 0;
@@ -512,7 +597,7 @@ onUnmounted(() => {
 
 .message { padding: 16px var(--inset) }
 .warning { color: var(--warning) }
-.blank { flex-direction: column; justify-content: center; min-height: 280px; gap: 14px }
+.blank { flex-direction: column; justify-content: center; min-height: 280px; gap: 14px; padding-inline: var(--inset); text-align: center }
 .loading { padding: 18px var(--inset) }
 .loading div {
   height: 84px;
@@ -560,6 +645,10 @@ dialog::backdrop { background: #09132580; backdrop-filter: blur(3px) }
   dialog[open] { animation: reveal .18s ease-out }
   @keyframes turn { to { transform: rotate(360deg) } }
   @keyframes reveal { from { opacity: 0; transform: translateY(6px) } }
+}
+@media (max-width: 1140px) {
+  .watch-filters span { order: 1; flex-basis: 100% }
+  .channels { gap: 16px }
 }
 @media (max-width: 1020px) {
   .channels { gap: 20px }
@@ -610,6 +699,8 @@ dialog::backdrop { background: #09132580; backdrop-filter: blur(3px) }
   .body { font-size: 15px }
 }
 @media (max-width: 365px) {
+  .channels { padding-inline: 6px; gap: 2px }
+  .channels button { font-size: 11px }
   .news .summary-actions { gap: 6px }
   .density button { padding-inline: 7px }
   .news .summary h2 { font-size: 17px }

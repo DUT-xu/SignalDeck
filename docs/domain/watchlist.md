@@ -16,4 +16,8 @@ POST /api/watchlist/{add|remove|edit|sort|import} 携带版本字符串。添加
 
 置顶组先于普通组。edit 同时提交 pinned 和 remark。sort 提交完整代码排列，长度、唯一性、成员和各槽位的置顶属性均须一致。拖动和上下移遵循同一规则。例：甲置顶，乙丙普通，甲丙乙合法，乙甲丙非法。改变分组先走 edit。
 
+## WATCH-05 自选资讯成员同步
+
+[自选资讯](../../signaldeck-front/src/NewsCenter.vue) 复用当前自选版本。名单改变立即重新匹配，移除所选股票时恢复全部自选，详情不再关联任何成员时关闭。进入、恢复前台、刷新和前台每 30 秒核对名单，隐藏或离开时停止定时核对。支持 BroadcastChannel 时，登录用户增删和首次导入成功后仅广播变更信号，接收页用当前会话重新获取名单。预览仅随本页自选变化。
+
 **核对入口** [事务逻辑](../../src/main/java/com/hui/signaldeck/service/impl/WatchlistService.java) · [约束](../../doc/sql/user_watchlist.sql) · [前端同步](../../signaldeck-front/src/useWatchlist.ts) · [拖动](../../signaldeck-front/src/useWatchDrag.ts) · [并发及导入测试](../../src/test/java/com/hui/signaldeck/service/impl/WatchlistServiceTest.java) · [冲突和切号测试](../../signaldeck-front/tests/watchlist.test.js)。

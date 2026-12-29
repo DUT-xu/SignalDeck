@@ -24,7 +24,7 @@ test('刷新恢复所有主页面和子栏目，不增加历史条目或覆盖�
     assert.equal(useNavigation(user, history).insight.value, name)
   }
   view.tab.value = '资讯'
-  for (const name of ['flash','topics','moves','notices']) {
+  for (const name of ['flash','watch','topics','moves','notices']) {
     view.channel.value = name
     assert.equal(useNavigation(user, history).channel.value, name)
   }

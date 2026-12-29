@@ -8,8 +8,8 @@
 |---|---|---|---|
 | [用户与会话](domain/account.md) | AUTH-01 至 05 | [验收场景](../openspec/specs/account/spec.md) | 登录、角色、预览隔离、注册与登录限流、刷新恢复导航 |
 | [行情与 K 线](domain/market.md) | MKT-01 至 06 | [验收场景](../openspec/specs/market/spec.md) | 标的、时钟、复权、板块 |
-| [自选股](domain/watchlist.md) | WATCH-01 至 04 | [验收场景](../openspec/specs/watchlist/spec.md) | 名额、首次导入、版本、排序 |
-| [资讯](domain/news.md) | NEWS-01 至 05 | [验收场景](../openspec/specs/news/spec.md) | 频道、游标、缓存 |
+| [自选股](domain/watchlist.md) | WATCH-01 至 05 | [验收场景](../openspec/specs/watchlist/spec.md) | 名额、首次导入、版本、排序、自选资讯同步 |
+| [资讯](domain/news.md) | NEWS-01 至 06 | [验收场景](../openspec/specs/news/spec.md) | 频道、游标、缓存、自选资讯 |
 | [AI 洞察](domain/ai.md) | AI-01 至 13 | [验收场景](../openspec/specs/ai/spec.md) | 事实核验、内容审核、脱敏日志、SSE、凭据、限流、预算和熔断 |
 | [行业选股](domain/selection.md) | SEL-01 至 04 | [验收场景](../openspec/specs/selection/spec.md) | 发布、覆盖率、10 分制、过滤 |
 | [财报与同行](domain/finance.md) | FIN-01 至 04 | [验收场景](../openspec/specs/finance/spec.md) | 可用报告期、计分、降级 |

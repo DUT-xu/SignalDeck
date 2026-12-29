@@ -6,6 +6,24 @@ import { normalizeCodes } from './quotes.ts'
 
 export const WATCHLIST_LIMIT = 100
 
+// 标签页之间只发送变更信号，实际名单仍由已登录的自选接口确认。
+export function openWatchUpdates() {
+  try {
+    if (typeof window !== 'undefined') return new window.BroadcastChannel('sd.watch.updates')
+  } catch { /* 不支持跨页通知时仍可通过前台同步获取变更。 */ }
+}
+
+function notifyWatchUpdates() {
+  const channel = openWatchUpdates()
+  try {
+    channel?.postMessage('changed')
+  } catch {
+    // 通知失败不改变已提交的自选操作结果。
+  } finally {
+    channel?.close()
+  }
+}
+
 async function request(action: Action, change: ({version: string} & Partial<WatchChanges[keyof WatchChanges]>) | null, signal: AbortSignal): Promise<Watchlist> {
   const res = await fetch('/api/watchlist' + (action ? '/' + action : ''), {
     credentials: 'include',
@@ -59,7 +77,7 @@ export function useWatchlist(user: LoginUser | null, key: string, initial: strin
     watchError.value = ''
   }
 
-    function accept(view: Watchlist) {
+  function accept(view: Watchlist) {
     if (signal.aborted) return
     if (view.owner !== String(user!.id)) throw new Error('expired')
     if (version.value === view.version) return
@@ -75,10 +93,12 @@ export function useWatchlist(user: LoginUser | null, key: string, initial: strin
     try {
       const view = await request(action, { version: version.value, ...change }, signal)
       accept(view)
-      if (!action && migrationPending.value && !view.initialized) {
+      const importing = !action && migrationPending.value && !view.initialized
+      if (importing) {
         accept(await request('import', { version: view.version, codes: legacy }, signal))
       }
       migrationPending.value = false
+      if (!signal.aborted && (importing || action === 'add' || action === 'remove')) notifyWatchUpdates()
       return true
     } catch (error) {
       if (signal.aborted) return false

@@ -288,7 +288,9 @@ function submitSearch() {
         </section>
       </div>
     </header>
-    <NewsCenter v-if="tab === '资讯'" v-model:channel="channel" :preview="preview" @expired="emit('expired')" />
+    <NewsCenter v-if="tab === '资讯'" v-model:channel="channel" :preview="preview"
+      :stocks="list" :syncing="syncing" :watch-error="watchError"
+      @sync="syncWatch()" @stock-name="rememberName" @manage="open('管理自选股')" @expired="emit('expired')" />
     <div v-if="tab === 'AI洞察'" class="wrap insight-switch" role="group" aria-label="洞察类型">
       <button v-for="item in insights" :key="item" :aria-pressed="insight === item"
         @click="insight = item">{{ item }}</button>

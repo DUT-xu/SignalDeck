@@ -1,5 +1,5 @@
 import type { listingBoard } from '../quotes'
-import type { NewsItem, SectorPage } from './market'
+import type { Channel, NewsItem, SectorPage } from './market'
 export type Amount = number | null | undefined
 export interface StockId { code: string; name: string; industry?: string }
 type CandlePrice = number | '-'
@@ -45,7 +45,11 @@ export interface ScreenStock extends StockId {
   points?: string
   trendDays?: number
 }
-export type Headline = Pick<NewsItem,'id'|'title'|'time'> & Partial<NewsItem>
+export type NewsChannel = Channel | 'watch'
+export type Headline = Pick<NewsItem,'id'|'title'|'time'> & Partial<NewsItem> & {
+  related?: StockId[]
+  official?: boolean
+}
 
 export interface AnalysisSettings {
   preview: boolean
