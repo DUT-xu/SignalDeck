@@ -16,13 +16,15 @@
 npm.cmd run check
 ```
 
-该命令运行 ESLint、Node 测试、vue-tsc（含接口类型断言）及 Vite 生产构建。单独排查可运行 npm.cmd run typecheck 或 node --test tests/watchlist.test.js。现有 [GitHub Actions](../../.github/workflows/frontend.yml) 只执行前端检查，未包含 Maven 或浏览器截图回归。
+该命令运行 ESLint、Node 测试、vue-tsc（含接口类型断言）及 Vite 生产构建。单独排查可运行 npm.cmd run typecheck 或 node --test tests/watchlist.test.js。[前端 CI](../../.github/workflows/frontend.yml) 之外，[凭据 CI](../../.github/workflows/credentials.yml) 负责索引扫描、Maven 打包及应用资源检查。浏览器截图回归需单独执行。
 
-后端在仓库根目录运行。以下离线命令要求 Maven Wrapper 和依赖已缓存。新环境如需下载依赖，移除 -o 并确认仓库可用。运行前核对 [隔离测试配置](../../src/test/resources/market-test.properties) 及环境覆盖，使用 H2、固定输入或模拟服务。AnalysisTest 需要本机回环端口。
+后端在仓库根目录运行。以下离线命令要求 Maven Wrapper 和依赖已缓存。新环境如需下载依赖，移除 -o 并确认仓库可用。运行前核对 [隔离测试配置](../../src/test/resources/market-test.properties) 及环境覆盖，使用 H2、固定输入或模拟服务。模型和扶摇模拟测试需要本机回环端口。Sentinel 规则按 JVM 管理，涉及规则切换的用例串行执行。
 
 ```powershell
-.\mvnw.cmd -o "-Dtest=IndustrySelectionTest,StrategyValidationTest,FinancialFactsTest,WatchlistServiceTest,MarketServiceTest,AnalysisTest,TopicImagesTest,MarketControllerTest" test
+.\mvnw.cmd -o "-Dcsp.sentinel.log.dir=target/sentinel-logs" undefined
 ```
+
+从根目录再按 [安全运行说明](ai-security.md) 执行扫描。上述命令只读取类路径配置。用量测试用临时 H2 文件，接入测试用回环服务。实盘、真实模型及外部数据库不属于此命令的范围。
 
 ## 按变更选验证点
 
@@ -32,7 +34,9 @@ npm.cmd run check
 | 行情、K 线 | MarketServiceTest、marketPolling.test.js、market.test.js、indicators.test.js | 跨午休、复权切换、缺历史、局部降级 |
 | 板块 | sectors.test.js、heatmap.test.js | 行业与概念切换，10/30，昨收、空成交额 |
 | 资讯 | TopicImagesTest、news.test.js | 增量与历史交错、长序号、切换标的、图片失败 |
-| 模型 | AnalysisTest、analysisStream.test.js、typewriter.test.js | 分片、拒答、取消后重试、缓存命中、输出校验失败 |
+| 入口流控 | RequestFlowTest、RequestFlowMvcTest、RequestGateTest | 五组独立、阈值与恢复、来源检查顺序、异步再分派、JSON、SSE 和图片拒绝 |
+| 上游熔断 | UpstreamGuardTest、ModelProtectionTest、FuyaoProtectionTest、MarketServiceTest | 阈值等号、探测恢复、缓存复核、预算、取消和超时、权限与冷却、接口隔离 |
+| 模型 | AnalysisTest、ModelInputTest、ModelProtectionTest、ReportSecurityTest、analysisStream.test.js、typewriter.test.js | 大额数值与隐私文本对照、拒绝日志脱敏、分片、拒答、取消后重试、缓存复核、输入边界、指标错配、输出校验失败后保留已审核章节 |
 | 选股与财报 | IndustrySelectionTest、FinancialFactsTest、selectionTiming.test.js、financialSummary.test.js | 同分、阈值、旧榜、金融行业、未来披露、样本不足 |
 | 策略验证 | StrategyValidationTest、validation.test.js | 未结算、缺行情、无配对、两榜数量不等 |
 

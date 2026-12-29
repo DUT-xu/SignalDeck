@@ -37,6 +37,6 @@ class SelectionExplanationLiveTest {
         result.getAsyncResult(100000);
         String events = result.getResponse().getContentAsString(UTF_8);
         assertTrue(events.contains("event:done") && events.contains("event:delta"));
-        verify(db).saveText(eq("demo"),eq(pick.code()),eq("v2"),anyString());
+        verify(db).saveText(eq("demo"),eq(pick.code()),eq("v3"),anyString());
     }
 }

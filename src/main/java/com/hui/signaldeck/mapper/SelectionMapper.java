@@ -33,4 +33,12 @@ public interface SelectionMapper extends BaseMapper<SelectionRun> {
 
     @Insert("INSERT INTO selection_explanation(run_id,code,prompt_version,content) VALUES(#{id},#{code},#{version},#{content})")
     void saveText(@Param("id") String id,@Param("code") String code,@Param("version") String version,@Param("content") String content);
+
+    // 仅替换刚刚复核未通过的旧值，不覆盖其他实例已修复的解读。
+    @Update("""
+            UPDATE selection_explanation SET content=#{content}
+            WHERE run_id=#{id} AND code=#{code} AND prompt_version=#{version} AND content=#{previous}
+            """)
+    int replaceRejected(@Param("id") String id, @Param("code") String code, @Param("version") String version,
+                        @Param("previous") String previous, @Param("content") String content);
 }

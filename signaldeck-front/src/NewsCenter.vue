@@ -31,8 +31,9 @@ function dayLabel(ms: number | null) {
   if (day.slice(0, 4) !== today.slice(0, 4)) return day
   return (day === today ? '今天 · ' : '') + dateFormat.format(ms!).replace('周', ' 周')
 }
-const { channel, changeChannel, date, stock, visible, more, truncated, filterable,
-  sideChannel, sidebar, updated, busy, error, load, loadMore } = useNews(props.preview, expire)
+const channel = defineModel<Channel>('channel', { required: true })
+const { changeChannel, date, stock, visible, more, truncated, filterable,
+  sideChannel, sidebar, updated, busy, error, load, loadMore } = useNews(props.preview, expire, channel)
 const query = ref('')
 const results = ref<Instrument[]>([])
 const hint = ref('')

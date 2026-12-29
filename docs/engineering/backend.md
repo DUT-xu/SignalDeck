@@ -2,6 +2,10 @@
 
 从 [接口契约单](templates/endpoint.md) 开始。普通 JSON 与 SSE 分开处理，后者见 [流式协议](ai.md)。
 
+新增扶摇端点须在 [FuyaoClient](../../src/main/java/com/hui/signaldeck/integration/fuyao/FuyaoClient.java) 确认资源归属。沿用固定路径、共享冷却和许可复查。用本地 HTTP 请求计数验证熔断隔离和业务拒绝，见 [ADR-015](../adr/015-upstream-circuit.md)。
+
+新增或变更接口时检查 [RequestFlow](../../src/main/java/com/hui/signaldeck/security/RequestFlow.java) 的路由分组与响应类型。读取 Spring 匹配模板，避免将 URL 或用户信息用作资源名。检查 [MVC 测试](../../src/test/java/com/hui/signaldeck/security/RequestFlowMvcTest.java) 和 [ADR-016](../adr/016-entry-flow.md)。
+
 ## 现有纵向样例
 
 以 MKT-01 的行业标签为例。/api/market/industries 接受 codes，返回完整代码到行业名称列表的映射。单次按 1 至 20 个完整个股代码组织，指数不参与。没有匹配时保留空数组语义，整次失败由调用方显示暂不可用。用户可见名称与代码分别解析，避免把行业名当上市板块。

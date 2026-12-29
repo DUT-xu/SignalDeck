@@ -5,6 +5,7 @@ import type { CandleRow, StockId, ScreenStock, SectorQuery, SectorBoard } from '
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { marketApi } from './api'
 import { useWatchlist } from './useWatchlist'
+import { useNavigation, type Tab } from './useNavigation'
 import { createMarketPolling } from './marketPolling'
 import { series, stocks } from './market'
 import { matchesSectorQuery, previewSectors, sectorPage } from './sectors'
@@ -44,7 +45,7 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
     ...stored(storageKey + '.names', {}),
   })
   // 导航与临时弹窗独立，两个页面分别保留最近查看的标的。
-  const tab = ref('行情')
+  const { tab, insight, channel } = useNavigation(user)
   // 分组只切换已加载的概览数据，每组各自记住选中的指数。
   const groups = indexGroups.map(group => ({
     name: group.name,
@@ -395,7 +396,7 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
       if (watchCode.value === code) watchCode.value = undefined
     }
   })
-  function switchTab(name: string) {
+  function switchTab(name: Tab) {
     tab.value = name
     query.value = ''
     panel.value = ''
@@ -503,10 +504,12 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
     let mounted = true
     onMounted(() => {
       // 优先加载指数概览与主图，避免冷启动时同时争用上游的两个请求名额。
-      loadOverview().then(() => {
-        if (mounted && !controllers.has('sectors') && !sectors.value) loadSectors()
-      })
-      if (!document.hidden) polling.schedule()
+      if (usesQuotes(tab.value)) {
+        loadOverview().then(() => {
+          if (mounted && !controllers.has('sectors') && !sectors.value) loadSectors()
+        })
+        if (!document.hidden) polling.schedule()
+      }
       document.addEventListener('visibilitychange', resume)
     })
     onUnmounted(() => {
@@ -525,6 +528,8 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
     sectorQuery,
     loadSectors,
     tab,
+    insight,
+    channel,
     switchTab,
     ...watchlist,
     rememberName,

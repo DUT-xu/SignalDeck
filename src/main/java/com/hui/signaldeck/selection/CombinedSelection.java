@@ -21,7 +21,7 @@ public class CombinedSelection {
     public record Entry(Pick stock, int rank, FinancialRanking.Row finance) {}
     public record View(String state, String runId, String period, int complete, List<Entry> entries,
                        Map<String,Double> medians, Long publishedAt) {}
-    public record Evidence(Detail detail, FinancialRanking.Row row, String period) {}
+    public record Evidence(Detail detail, FinancialRanking.Row row, String period, Map<String,Double> medians) {}
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final FinancialPilot pilot;
@@ -85,7 +85,7 @@ public class CombinedSelection {
         if (r == null || !"COMBINED".equals(r.mode()) || !r.candidates().contains(code))
             throw new BusinessException(ErrorCode.NOT_FOUND_ERROR);
         var row = r.ranking().stream().filter(x -> x.code().equals(code)).findFirst().orElseThrow();
-        return new Evidence(detail(id,code),row,r.period());
+        return new Evidence(detail(id,code),row,r.period(),medians(r));
     }
 
     private View present(FinancialRanking.Result r) {
@@ -96,6 +96,11 @@ public class CombinedSelection {
             if (r.candidates().contains(row.code()))
                 entries.add(new Entry(detail(r.runId(),row.code()).stock(),i+1,row));
         }
+        var created = db.publishedAt(r.runId(),FinancialRanking.VERSION);
+        return new View(r.mode(),r.runId(),r.period(),r.complete(),entries,medians(r),created == null ? null : created.getTime());
+    }
+
+    private static Map<String,Double> medians(FinancialRanking.Result r) {
         Map<String,Double> medians = new HashMap<>();
         Map<String,Function<FinancialFacts,Double>> fields = Map.of("revenue",FinancialFacts::revenue,
                 "profit",FinancialFacts::profit,"roe",FinancialFacts::roe,"cash",FinancialFacts::cashRatio,
@@ -107,7 +112,6 @@ public class CombinedSelection {
             int n = values.size();
             if (n > 0) medians.put(key,(values.get((n-1)/2)+values.get(n/2))/2);
         });
-        var created = db.publishedAt(r.runId(),FinancialRanking.VERSION);
-        return new View(r.mode(),r.runId(),r.period(),r.complete(),entries,medians,created == null ? null : created.getTime());
+        return Map.copyOf(medians);
     }
 }

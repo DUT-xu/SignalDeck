@@ -191,7 +191,7 @@ function receive(...[event, value]: AnalysisEvent) {
   }
   if (event === 'failure' || event === 'fallback') {
     error.value = value
-    answer.value = ''
+    writer.skip()
     stop()
   }
 }
@@ -288,7 +288,7 @@ async function analyze() {
         <button ref="startButton" class="primary" v-else :disabled="!selected" @click="analyze">
           {{ answer ? '重新分析' : '开始分析' }} <ArrowRight :size="16" />
         </button>
-        <p class="privacy">提交后，所选股票的名称、代码、行情数据和预设问题将发送给第三方 AI 服务。</p>
+        <p class="privacy">提交后，所选股票的代码、技术指标和预设问题将发送给第三方 AI 服务。</p>
       </section>
       <section class="report">
         <div class="panel-head">
@@ -300,7 +300,7 @@ async function analyze() {
         </div>
         <AnalysisFacts v-if="facts" :facts="facts" :industry="selectedIndustry" />
         <p v-if="error" class="failure" role="alert">{{ error }}</p>
-        <div v-else-if="unsupported" class="intro guidance">
+        <div v-if="unsupported" class="intro guidance">
           <span class="compass"><Compass :size="28" /></span>
           <strong>请选择技术分析方向</strong>
           <p>当前仅支持个股技术面分析。为{{ selectedName }}选择一个问题，再点击「开始分析」。</p>
@@ -311,9 +311,9 @@ async function analyze() {
             </button>
           </div>
         </div>
-        <AnalysisReport v-else-if="answer || busy" :answer="answer" :busy="busy"
+        <AnalysisReport v-else-if="answer || busy || (error && charts)" :answer="answer" :busy="busy"
           :facts="facts" :charts="charts" :dark="dark" :focus="focus.id" />
-        <div v-else class="intro">
+        <div v-else-if="!error" class="intro">
           <AnalysisIllustration />
           <strong><template v-if="selected">{{ selectedName }} · </template>{{ focus.title }}</strong>
           <p v-if="!selected">搜索股票或从自选股中选择，查看日线、周线和月线的信号。</p>

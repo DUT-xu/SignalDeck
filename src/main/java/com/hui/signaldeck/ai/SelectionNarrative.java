@@ -7,7 +7,6 @@ import java.util.regex.Pattern;
 
 /** 只提供已按展示精度处理的事实。数值与单位一起核验，避免把百分比误作价格。 */
 record SelectionNarrative(Map<String,String> facts) {
-    private static final Pattern NUMBER = Pattern.compile("([+-]?\\d+(?:\\.\\d+)?)(个百分点|亿元|元|%|倍|日|期|天|分|名|成)?");
     private static final Pattern FORBIDDEN = Pattern.compile(
             "买入|卖出|加仓|减仓|建仓|清仓|仓位|抄底|追涨|做多|做空|止盈|止损|买进|卖掉|介入|收益|必涨|必跌|评分|排名|打分|资金流|涨停|保证|推荐|稳赚|目标价");
     static SelectionNarrative from(Detail detail) {
@@ -30,6 +29,29 @@ record SelectionNarrative(Map<String,String> facts) {
         return new SelectionNarrative(facts);
     }
 
+    static boolean validDate(String date) {
+        try {
+            return date != null && java.time.LocalDate.parse(date).toString().equals(date);
+        } catch (java.time.DateTimeException invalid) {
+            return false;
+        }
+    }
+
+    static boolean valid(com.hui.signaldeck.selection.CombinedSelection.Evidence evidence) {
+        try {
+            var f = evidence.row().facts();
+            var disclosure = java.time.LocalDate.parse(f.disclosure());
+            String period = evidence.period();
+            if (!period.matches("[0-9]{4}-[1-4]")) return false;
+            var end = java.time.YearMonth.of(Integer.parseInt(period.substring(0,4)),
+                    Integer.parseInt(period.substring(5)) * 3).atEndOfMonth();
+            return evidence.row().code().equals(evidence.detail().stock().code())
+                    && disclosure.isAfter(end) && disclosure.isBefore(java.time.LocalDate.parse(evidence.detail().date()));
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+    }
+
     static SelectionNarrative from(com.hui.signaldeck.selection.CombinedSelection.Evidence evidence) {
         var narrative = from(evidence.detail());
         var map = narrative.facts();
@@ -40,11 +62,19 @@ record SelectionNarrative(Map<String,String> facts) {
         map.put("扣非加权净资产回报率",number(f.roe(),"%"));
         map.put("经营现金流净额与净利润之比",f.cashRatio() == null ? "不可比" : number(f.cashRatio(),"倍"));
         map.put("资产负债率",number(f.debt(),"%"));
-        if (!f.notes().isEmpty()) map.put("财报限制",String.join("、",f.notes()));
+        map.put("披露日",f.disclosure());
+        var labels = Map.of("revenue","营收同比","profit","归母净利润同比","roe","扣非加权净资产回报率",
+                "cash","经营现金流净额与净利润之比","debt","资产负债率");
+        labels.forEach((key,label) -> {
+            var median = evidence.medians().get(key);
+            if (median != null) map.put(label+"行业中位数", number(median, key.equals("cash") ? "倍" : "%"));
+        });
+        if (!f.notes().isEmpty()) map.put("财报限制","部分指标存在可比性限制");
         return narrative;
     }
 
     private static String number(double value,String unit) {
+        if (!Double.isFinite(value)) return "不可比";
         return String.format(Locale.ROOT,"%.2f",value) + unit;
     }
 
@@ -64,30 +94,9 @@ record SelectionNarrative(Map<String,String> facts) {
         if (facts.containsKey("财报期")) body = body.replaceAll("(?i)ROE","净资产回报率");
         if (compact.matches(".*[<>\\[\\]{}].*") || body.matches(".*[a-zA-Z].*"))
             return "unexpected_format";
-        Set<String> allowed = new HashSet<>();
-        for (var entry : facts.entrySet()) {
-            if (Set.of("标的","截止","财报期").contains(entry.getKey())) continue;
-            String value = entry.getValue();
-            allowed.add(value);
-            if (value.endsWith("元") && !value.endsWith("亿元")) allowed.add(value.substring(0,value.length()-1));
-        }
         if (facts.containsKey("财报期") && !compact.matches(".*(营收|利润|负债|现金流|净资产|扣非).*"))
             return "missing_finance";
-        var matcher = NUMBER.matcher(body);
-        while (matcher.find()) {
-            String token = matcher.group().replaceFirst("^\\+","");
-            if (token.matches("(5|10|20|60)(日|期|天)")) continue;
-            // 允许模型去掉小数末尾的零，禁止自行添加未提供的目标价或阈值。
-            var numeric = new java.math.BigDecimal(matcher.group(1)).stripTrailingZeros();
-            // “同比下降5.28%”与“-5.28%”同义，仅限明确下降且未写正负号的百分数。
-            if ("%".equals(matcher.group(2)) && Character.isDigit(token.charAt(0))
-                    && !matcher.group(1).startsWith("+")
-                    && body.substring(0,matcher.start()).matches(".*(下降|减少|下滑|下跌|降低|降幅为|跌幅为)$"))
-                numeric = numeric.negate();
-            if (numeric.scale() > 2) return "unverified_number";
-            String canonical = numeric.setScale(2).toPlainString() + Objects.toString(matcher.group(2),"");
-            if (!allowed.contains(canonical)) return "unverified_number";
-        }
-        return null;
+        if (!FactCheck.selection(compact, facts)) return "unverified_fact";
+        return policy.permits(ContentReviewer.Stage.SELECTION_REPORT,text) ? null : "content";
     }
 }

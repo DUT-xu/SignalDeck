@@ -6,16 +6,18 @@
 
 | 需求 | 规则 | 主规格 | 关键边界 |
 |---|---|---|---|
-| [用户与会话](domain/account.md) | AUTH-01 至 02 | [验收场景](../openspec/specs/account/spec.md) | 登录、角色、预览隔离 |
-| [行情与 K 线](domain/market.md) | MKT-01 至 04 | [验收场景](../openspec/specs/market/spec.md) | 标的、时钟、复权、板块 |
+| [用户与会话](domain/account.md) | AUTH-01 至 05 | [验收场景](../openspec/specs/account/spec.md) | 登录、角色、预览隔离、注册与登录限流、刷新恢复导航 |
+| [行情与 K 线](domain/market.md) | MKT-01 至 06 | [验收场景](../openspec/specs/market/spec.md) | 标的、时钟、复权、板块 |
 | [自选股](domain/watchlist.md) | WATCH-01 至 04 | [验收场景](../openspec/specs/watchlist/spec.md) | 名额、首次导入、版本、排序 |
-| [资讯](domain/news.md) | NEWS-01 至 03 | [验收场景](../openspec/specs/news/spec.md) | 频道、游标、缓存 |
-| [AI 洞察](domain/ai.md) | AI-01 至 04 | [验收场景](../openspec/specs/ai/spec.md) | 事实、解读、SSE、限流 |
+| [资讯](domain/news.md) | NEWS-01 至 05 | [验收场景](../openspec/specs/news/spec.md) | 频道、游标、缓存 |
+| [AI 洞察](domain/ai.md) | AI-01 至 13 | [验收场景](../openspec/specs/ai/spec.md) | 事实核验、内容审核、脱敏日志、SSE、凭据、限流、预算和熔断 |
 | [行业选股](domain/selection.md) | SEL-01 至 04 | [验收场景](../openspec/specs/selection/spec.md) | 发布、覆盖率、10 分制、过滤 |
 | [财报与同行](domain/finance.md) | FIN-01 至 04 | [验收场景](../openspec/specs/finance/spec.md) | 可用报告期、计分、降级 |
 | [历史验证](domain/validation.md) | VAL-01 至 03 | [验收场景](../openspec/specs/validation/spec.md) | 冻结、结算、配对统计 |
 
 ## 复用已有方案
+
+- [模型与行情安全运行说明](standards/ai-security.md) 包含外部配置、换钥、预算、审计、入口 QPS、熔断和故障处理。
 
 - [架构决策索引](adr/README.md) 按规则编号追溯技术取舍、代码证据和复审条件。
 - [工程资产入口](engineering/README.md) 按开发任务查手册、复制模板、回放离线样本。新增财报同行指标的示例串联了从口径评审到页面验证的步骤。

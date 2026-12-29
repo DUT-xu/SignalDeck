@@ -1,5 +1,6 @@
 package com.hui.signaldeck.controller;
 
+import com.hui.signaldeck.security.RequestGate;
 import cn.hutool.core.bean.BeanUtil;
 import com.hui.signaldeck.annotation.AuthCheck;
 import com.hui.signaldeck.common.BaseResponse;
@@ -39,6 +40,7 @@ public class UserController {
      * @return 注册结果
      */
     @PostMapping("/register")
+    @RequestGate.Guard(RequestGate.Route.REGISTER)
     public BaseResponse<Long> userRegister(@RequestBody UserRegisterRequest userRegisterRequest) {
         ThrowUtils.throwIf(userRegisterRequest == null, ErrorCode.PARAMS_ERROR);
         String userAccount = userRegisterRequest.getUserAccount();

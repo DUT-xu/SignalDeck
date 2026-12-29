@@ -1,3 +1,4 @@
+import { readAnalysis } from '../src/analysisStream.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { effectScope } from 'vue'
@@ -12,6 +13,29 @@ function setup(t) {
   writer.reset()
   return { writer, done, scope, tick: () => t.mock.timers.tick(25) }
 }
+
+test('核验中止时保留已放行章节，不展示结束事件之后的内容，重试清空', async t => {
+  const { writer, done } = setup(t)
+  const section = '【核心判断】保留已审核内容。'
+  for (const event of ['fallback', 'failure']) {
+    writer.reset()
+    const stream = new Response(
+      'event:delta\ndata:' + JSON.stringify(section) + '\n\nevent:' + event +
+      '\ndata:未通过\n\nevent:delta\ndata:"不可展示"\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } })
+    await readAnalysis(stream, (type, value) => {
+      if (type === 'delta') writer.append(value)
+      if (type === event) {
+        writer.skip()
+        writer.stop()
+      }
+    })
+    assert.equal(writer.text.value, section)
+    assert.equal(done.mock.callCount(), 0)
+    writer.reset()
+    assert.equal(writer.text.value, '')
+  }
+})
 
 test('网络结束后排空文字并且只完成一次，保留完整表情', t => {
   const { writer, done, tick } = setup(t)

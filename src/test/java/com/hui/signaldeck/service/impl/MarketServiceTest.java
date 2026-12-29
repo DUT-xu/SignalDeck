@@ -251,6 +251,21 @@ class MarketServiceTest {
         } finally { pool.shutdownNow(); }
     }
 
+    @Test void cachedNewsSurvivesUnavailableUpstreamWithoutCachingFailures() {
+        var calls = new AtomicInteger();
+        var news = new MarketNews(new Stub() {
+            @Override public tools.jackson.databind.JsonNode news(NewsEndpoint endpoint, Map<String, ?> params) {
+                if (calls.incrementAndGet() > 1) throw FuyaoFailure.unavailable();
+                return tools.jackson.databind.json.JsonMapper.builder().build().readTree("{\"items\":[]}");
+            }
+        },clock);
+        var cached = news.list("flash","","","","");
+        assertThrows(FuyaoFailure.class, () -> news.list("flash","123","","",""));
+        assertSame(cached,news.list("flash","","","",""));
+        assertThrows(FuyaoFailure.class, () -> news.list("flash","123","","",""));
+        assertEquals(3,calls.get());
+    }
+
     @Test void staleSnapshotExpiresAndKeepsSourceTime() {
         assertFalse(service.quotes(INDEX).items().get(0).stale());
         client.failed = true;

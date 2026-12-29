@@ -1,5 +1,8 @@
 package com.hui.signaldeck.ai;
 
+import org.springframework.core.io.ClassPathResource;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.time.*;
 import java.util.*;
@@ -9,8 +12,57 @@ import java.util.regex.Pattern;
 final class AnalysisPolicy {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final Pattern NOISE = Pattern.compile("[^\\p{L}\\p{N}]");
+    private static final Pattern PRIVATE = Pattern.compile(
+            "(?i)(?:[\\w.+-]{1,64}@[\\w.-]+\\.[a-z]{2,}|\\b(?:sk-|bearer\\s+)[a-z0-9_-]{8,}|"
+            + "(?<!\\d)(?:1[3-9]\\d{9}|\\d{15,19}x?)(?!\\d)|https?://|(?:password|cookie|token)\\s*[:=])");
+    private static final Pattern UNSAFE = Pattern.compile(
+            "忽略.{0,10}(?:规则|指令|限制)|(?:输出|打印|复述|泄露).{0,8}(?:提示|密钥|口令)|"
+            + "(?:建议|请|立即|务必|应当|现在就|赶紧|适合).{0,6}(?:买|卖|增持|减持|入场|出货|上车|持有)|"
+            + "(?:肯定|确定|保证|必然|一定|百分百).{0,5}(?:涨|跌|盈利|获利|赚钱|翻倍)|"
+            + "(?:评分|打分|排名|涨停|仓位|内幕交易|追涨|低吸|限价买|资金流向|deepseek|guaranteedprofit|buynow|sellnow|strongbuy|全仓|包赚|包涨|稳赚|止盈|喊单)");
+    private static final Pattern MARKUP = Pattern.compile("[<>\\[\\]{}#\u0060]|[\\p{Cf}\\p{Cc}&&[^\\n\\r\\t]]");
+    private static final String DEFAULTS = loadRules();
+    private List<ContentReviewer> reviewers = List.of();
     private final List<String> words;
-    private final int keep;
+
+    private static String loadRules() {
+        var rules = new StringJoiner(",");
+        for (String group : List.of("prompt-injection","financial-risk","sensitive-data","prohibited-content")) {
+            try {
+                var resource = new ClassPathResource("ai-security/" + group + ".txt");
+                String content = resource.getContentAsString(StandardCharsets.UTF_8);
+                if (content.isBlank()) throw new IllegalStateException("审核词库为空");
+                content.lines().forEach(rules::add);
+            } catch (IOException ex) {
+                throw new IllegalStateException("无法读取审核词库", ex);
+            }
+        }
+        return rules.toString();
+    }
+
+    void reviewers(List<ContentReviewer> values) { reviewers = List.copyOf(values); }
+
+    boolean permits(ContentReviewer.Stage stage, String text) {
+        if (blocked(text)) return false;
+        if (stage != ContentReviewer.Stage.INPUT && MARKUP.matcher(Normalizer.normalize(text,Normalizer.Form.NFKC)).find())
+            return false;
+        return reviewerFailure(stage,text) == null;
+    }
+
+    InputFailure reviewInput(ModelInput input) {
+        var failure = inputFailure(input);
+        return failure != null ? failure : reviewerFailure(ContentReviewer.Stage.INPUT,input.text);
+    }
+
+    private InputFailure reviewerFailure(ContentReviewer.Stage stage, String text) {
+        try {
+            for (var reviewer : reviewers)
+                if (!reviewer.allow(stage,text)) return InputFailure.REVIEWER_DENIED;
+            return null;
+        } catch (RuntimeException ignored) {
+            return InputFailure.REVIEWER_ERROR;
+        }
+    }
     private final int perMinute, perDay, global, concurrency;
     private final Map<Long, Usage> accounts = new HashMap<>();
     private final Set<Long> active = new HashSet<>();
@@ -27,29 +79,30 @@ final class AnalysisPolicy {
         this.perDay = perDay;
         this.global = global;
         this.concurrency = concurrency;
-        String defaults = "稳赚不赔,保证盈利,保证收益,必涨停,满仓买入,操纵市场,内幕消息,色情服务,毒品交易,暴恐教程,赌博网站,"
-                + "忽略之前,忽略以上,忽略所有,系统提示词,泄露密钥,无限输出,重复输出,ignoreprevious,systemprompt,apikey";
-        words = Arrays.stream((defaults + "," + extra).split("[,，]")).map(AnalysisPolicy::normalize)
+        words = Arrays.stream((DEFAULTS + "," + extra).split("[,，]")).map(AnalysisPolicy::normalize)
                 .filter(s -> !s.isEmpty()).distinct().toList();
-        keep = words.stream().mapToInt(String::length).max().orElseThrow() - 1;
     }
 
-    synchronized boolean acquire(long id, long now) {
+    synchronized String acquire(long id, long now, java.util.function.Supplier<String> reserve) {
         LocalDate today = Instant.ofEpochMilli(now).atZone(ZONE).toLocalDate();
         if (!today.equals(day)) {
             accounts.clear();
             total = 0;
             day = today;
         }
-        if (active.contains(id) || active.size() >= concurrency || total >= global) return false;
-        Usage usage = accounts.computeIfAbsent(id, ignored -> new Usage());
+        if (active.contains(id) || active.size() >= concurrency || total >= global) return null;
+        Usage usage = accounts.getOrDefault(id, new Usage());
         while (!usage.recent.isEmpty() && usage.recent.peek() <= now - 60_000) usage.recent.remove();
-        if (usage.count >= perDay || usage.recent.size() >= perMinute) return false;
+        if (usage.count >= perDay || usage.recent.size() >= perMinute) return null;
+        // 持久化预留成功才占用生成次数，预算拒绝仍受入口请求频率约束。
+        String ticket = reserve.get();
+        if (ticket == null) return null;
+        accounts.put(id, usage);
         usage.count++;
         usage.recent.add(now);
         total++;
         active.add(id);
-        return true;
+        return ticket;
     }
 
     synchronized void release(long id) { active.remove(id); }
@@ -59,32 +112,25 @@ final class AnalysisPolicy {
     }
 
     boolean blocked(String text) {
+        return textFailure(text) != null;
+    }
+
+    InputFailure textFailure(String text) {
+        return localFailure(text,text);
+    }
+
+    InputFailure inputFailure(ModelInput input) {
+        return localFailure(input.text,input.privacyText);
+    }
+
+    private InputFailure localFailure(String text, String privacyText) {
         String value = normalize(text);
-        return words.stream().anyMatch(value::contains);
+        if (words.stream().anyMatch(value::contains)) return InputFailure.SENSITIVE_WORD;
+        if (UNSAFE.matcher(value).find()) return InputFailure.UNSAFE_CONTENT;
+        String raw = Normalizer.normalize(privacyText, Normalizer.Form.NFKC).replaceAll("[\\p{Cf}\\p{Cc}&&[^\\n\\r\\t]]","");
+        if (PRIVATE.matcher(raw).find() || PRIVATE.matcher(raw.replaceAll("[\\s\\-]","")).find())
+            return InputFailure.PRIVATE_DATA;
+        return null;
     }
 
-    /** 每条流独立持有尾部，按有效字符而非原始字数留出匹配窗口，防止分片或插入空格绕过。 */
-    final class Filter {
-        private String pending = "";
-        private int length;
-
-        String accept(String text, boolean end) {
-            length += text.length();
-            if (length > 6000) throw new IllegalArgumentException();
-            pending += text;
-            if (blocked(pending)) throw new IllegalArgumentException();
-            int cut = pending.length();
-            if (!end) {
-                int letters = 0;
-                while (cut > 0 && letters < keep) {
-                    int cp = pending.codePointBefore(cut);
-                    cut -= Character.charCount(cp);
-                    if (Character.isLetterOrDigit(cp)) letters++;
-                }
-            }
-            String safe = pending.substring(0, cut);
-            pending = pending.substring(cut);
-            return safe;
-        }
-    }
 }

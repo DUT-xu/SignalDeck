@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS selection_result (
  PRIMARY KEY(run_id,code),
  FOREIGN KEY(run_id) REFERENCES selection_run(id)
 );
+-- AI-10 以批次、股票、提示版本隔离解读。复核失败后，仅在原文未被替换时写入重新核验通过的内容。
+-- 旧版本原样保留。此策略不需要结构迁移。
 CREATE TABLE IF NOT EXISTS selection_explanation (
  run_id VARCHAR(36) NOT NULL,
  code VARCHAR(32) NOT NULL,

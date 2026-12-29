@@ -28,6 +28,7 @@ import SectorBoard from './SectorBoard.vue'
 import { price, pct, color } from './market'
 import { followStats, isIndex, timestamp } from './quotes'
 import { useMarket } from './useMarket'
+import { tabs, insights } from './useNavigation'
 import { WATCHLIST_LIMIT } from './useWatchlist'
 import { useMarketLayout } from './useMarketLayout'
 import { useWatchDrag } from './useWatchDrag'
@@ -37,7 +38,6 @@ const NewsCenter = defineAsyncComponent(() => import('./NewsCenter.vue'))
 const TechnicalAnalysis = defineAsyncComponent(() => import('./TechnicalAnalysis.vue'))
 const IndustrySelection = defineAsyncComponent(() => import('./IndustrySelection.vue'))
 const StrategyValidation = defineAsyncComponent(() => import('./StrategyValidation.vue'))
-const insight = ref('个股分析')
 const industry = ref('')
 const analysisTarget = ref<StockId|null>(null)
 function openIndustry(code: string) {
@@ -60,6 +60,8 @@ const {
   sectorQuery,
   loadSectors,
   tab,
+  insight,
+  channel,
   switchTab,
   watched,
   pin, isPinned, reorder,
@@ -148,7 +150,7 @@ function submitSearch() {
         <Brand />
         <nav aria-label="主导航">
           <button
-            v-for="name in ['行情', '自选股', '资讯', 'AI洞察']"
+            v-for="name in tabs"
             :key="name"
             :class="{ active: tab === name }"
             :aria-current="tab === name ? 'page' : undefined"
@@ -286,9 +288,9 @@ function submitSearch() {
         </section>
       </div>
     </header>
-    <NewsCenter v-if="tab === '资讯'" :preview="preview" @expired="emit('expired')" />
+    <NewsCenter v-if="tab === '资讯'" v-model:channel="channel" :preview="preview" @expired="emit('expired')" />
     <div v-if="tab === 'AI洞察'" class="wrap insight-switch" role="group" aria-label="洞察类型">
-      <button v-for="item in ['个股分析','板块选股','策略验证']" :key="item" :aria-pressed="insight === item"
+      <button v-for="item in insights" :key="item" :aria-pressed="insight === item"
         @click="insight = item">{{ item }}</button>
     </div>
     <IndustrySelection v-if="tab === 'AI洞察' && insight === '板块选股'" v-model:industry="industry"

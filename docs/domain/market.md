@@ -21,6 +21,14 @@
 
 MarketSectors 的 boards 缓存按 industry、cn_concept 两类键存整组快照，最多 2 项，写入 5 分钟过期。先合并批次并排名，再分页补可见走势。昨收模式不能混入盘中价。热力图取有效正成交额，按金额降序、代码稳定排序，页面只显示前 10 或 30。面积代表成交额，色阶代表涨跌幅。行业选股另用 [SEL-01](selection.md) 的盘后批次。
 
+## MKT-05 同花顺外部调用保护
+
+[客户端](../../src/main/java/com/hui/signaldeck/integration/fuyao/FuyaoClient.java) 对个股和指数价格快照、价格历史、参考数据（含估值）、财报与资讯分别统计。原有两路并发、等待后复查、权限暂停和限流冷却保持生效。网络超时、服务端异常、业务码 5001 至 5003 和损坏的通用响应计入故障。普通 HTTP 4xx（408 超时除外）、无效标的与等待并发许可失败不触发熔断。熔断阻断沿用暂时不可用处理，旧快照仍受 MKT-02 约束。见 [故障隔离测试](../../src/test/java/com/hui/signaldeck/integration/fuyao/FuyaoProtectionTest.java) 与 [规则测试](../../src/test/java/com/hui/signaldeck/integration/UpstreamGuardTest.java)。
+
+## MKT-06 行情查询入口流控
+
+行情控制器中除资讯外的查询共享每实例默认 100 QPS。组限流在进入业务前返回 42900，不消耗下游行情调用。放行后仍按原有规则鉴权，经过 execute 的查询仍受每账号每分钟 60 次限制。 见 [MVC 测试](../../src/test/java/com/hui/signaldeck/security/RequestFlowMvcTest.java) 与 [规则测试](../../src/test/java/com/hui/signaldeck/security/RequestFlowTest.java)。
+
 **核对入口** [代码目录](../../src/main/java/com/hui/signaldeck/service/impl/MarketReference.java) · [快照](../../src/main/java/com/hui/signaldeck/service/impl/MarketServiceImpl.java) · [板块](../../src/main/java/com/hui/signaldeck/service/impl/MarketSectors.java) · [轮询](../../signaldeck-front/src/marketPolling.ts) · [量柱](../../signaldeck-front/src/market.ts) · [热力图](../../signaldeck-front/src/SectorHeatmap.vue)。
 
 **回归入口** [行情服务测试](../../src/test/java/com/hui/signaldeck/service/impl/MarketServiceTest.java) · [轮询测试](../../signaldeck-front/tests/marketPolling.test.js) · [指标测试](../../signaldeck-front/tests/indicators.test.js) · [热力图测试](../../signaldeck-front/tests/heatmap.test.js)。

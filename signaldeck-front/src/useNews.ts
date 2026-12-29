@@ -1,11 +1,10 @@
 import type { Instrument, MarketEndpoints, Channel, NewsPage } from './types/market'
 import type { Headline } from './types/ui'
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 import { marketApi } from './api'
 import { mergeNews, newsDay, newsDelay, previewNews } from './news'
 
-export function useNews(preview: boolean, expire: () => void) {
-  const channel = ref<Channel>('flash')
+export function useNews(preview: boolean, expire: () => void, channel: Ref<Channel>) {
   const date = ref(newsDay())
   const stock = ref<Pick<Instrument,"name"|"thscode"> | null>(null)
   const items = ref<Headline[]>([])
@@ -125,6 +124,6 @@ export function useNews(preview: boolean, expire: () => void) {
     current?.abort()
     current = null
   })
-  return { channel, changeChannel, date, stock, visible, more, truncated, filterable,
+  return { changeChannel, date, stock, visible, more, truncated, filterable,
     sideChannel, sidebar, updated, busy, error, load, loadMore }
 }

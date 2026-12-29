@@ -19,7 +19,33 @@ public class TechnicalFacts {
 
     // 图表与指标使用同一段连续历史。保留预热数据，前端计算均线后只显示末尾 60 根。
     public record Candle(String date, BigDecimal open, BigDecimal close, BigDecimal low, BigDecimal high, BigDecimal volume) {}
-    public record Report(Map<String, Object> summary, Map<String, List<Candle>> charts) {}
+    public record Report(Map<String, Object> summary, Map<String, List<Candle>> charts) {
+        // 名称、快照文本、原始 K 线及任何新增字符串字段都不自动进入模型。
+        Map<String,Object> modelFacts(String code) {
+            Map<String,Object> result = new LinkedHashMap<>();
+            result.put("标的", code);
+            for (String period : List.of("日线","周线","月线")) {
+                if (!(summary.get(period) instanceof Map<?,?> metrics)) {
+                    result.put(period,"暂无可用数据");
+                    continue;
+                }
+                Map<String,Object> safe = new LinkedHashMap<>();
+                metrics.forEach((key, value) -> {
+                    if (!(key instanceof String label) || value == null) return;
+                    if (FactCheck.technicalUnit(label) != null) {
+                        if (!(value instanceof Number)) throw new ModelInput.InvalidFacts();
+                        safe.put(label,value);
+                    } else if (Set.of("截至","近20期最高日期","近20期最低日期").contains(label)) {
+                        if (!(value instanceof String date) || !SelectionNarrative.validDate(date))
+                            throw new ModelInput.InvalidFacts();
+                        safe.put(label,date);
+                    }
+                });
+                result.put(period,safe);
+            }
+            return result;
+        }
+    }
     record Period(Map<String, Object> metrics, List<Candle> candles) {}
 
     public Report collect(String code) {

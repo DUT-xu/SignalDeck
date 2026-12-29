@@ -1,5 +1,7 @@
 package com.hui.signaldeck.integration.fuyao;
 
+import com.hui.signaldeck.integration.UpstreamGuard;
+import com.hui.signaldeck.integration.UpstreamGuard.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,6 +24,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import static com.hui.signaldeck.integration.fuyao.FuyaoData.*;
 
@@ -58,6 +61,19 @@ public class FuyaoClient {
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
     private final RestClient http;
+    private UpstreamGuard protection = UpstreamGuard.disabled();
+
+    @Autowired(required = false)
+    void protection(UpstreamGuard protection) { this.protection = protection; }
+
+    // 路径由客户端的固定端点构造，归并为有限的业务资源。
+    private static Resource resource(String path) {
+        if (path.startsWith("/api/news/")) return Resource.NEWS;
+        if (path.startsWith(FINANCE)) return Resource.FINANCE;
+        if (path.startsWith(STOCK) || path.startsWith(INDEX))
+            return path.endsWith("/snapshot") ? Resource.SNAPSHOT : Resource.HISTORY;
+        return Resource.REFERENCE;
+    }
     private final boolean enabled;
     private final Semaphore slots = new Semaphore(2, true);
     private final Map<String, Long> deniedUntil = new ConcurrentHashMap<>();
@@ -153,6 +169,10 @@ public class FuyaoClient {
      * 先处理 HTTP 状态，再检查业务码和 data 结构，最后按端点类型解析记录。
      */
     private JsonNode request(String path, Map<String, ?> params) {
+        return request(path, params, Function.identity());
+    }
+
+    private <T> T request(String path, Map<String, ?> params, Function<JsonNode, T> decode) {
         checkAccess(path);
         try {
             if (!slots.tryAcquire(1, TimeUnit.SECONDS)) throw FuyaoFailure.unavailable();
@@ -164,40 +184,55 @@ public class FuyaoClient {
         try {
             // 等待并发许可期间，其他请求可能已经触发限流或权限暂停。
             checkAccess(path);
-            return http.get().uri(builder -> {
-                UriBuilder uri = builder.path(path);
-                params.forEach((k, v) -> uri.queryParam(k, "{" + k + "}"));
-                return uri.build(params);
-            }).exchange((request, response) -> {
-                int status = response.getStatusCode().value();
-                if (status == 429) throw failure(path, 4001, response.getHeaders());
-                if (status == 401 || status == 403) throw failure(path, 2003, response.getHeaders());
-                if (!response.getStatusCode().is2xxSuccessful()) throw FuyaoFailure.unavailable();
-                JsonNode body = JSON.readTree(response.getBody());
-                if (!body.path("code").isIntegralNumber()) throw FuyaoFailure.unavailable();
-                int code = body.path("code").asInt(-1);
-                String requestId = body.path("request_id").asString("");
-                if (!requestId.matches("[A-Za-z0-9_\\-]{1,100}")) requestId = "-";
-                log.debug("Fuyao path={} status={} code={} requestId={} count={}", path, status, code,
-                        requestId, params.containsKey("thscodes") ? params.get("thscodes").toString().split(",").length : 0);
-                if (code != 0) throw failure(path, code, response.getHeaders());
-                JsonNode data = body.path("data");
-                if (!data.isObject()) throw FuyaoFailure.unavailable();
-                return data;
-            });
-        } catch (FuyaoFailure ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            log.warn("Fuyao {} request failed ({})", path, ex.getClass().getSimpleName());
-            throw FuyaoFailure.unavailable();
+            try (var call = protection.call(resource(path))) {
+                if (!call.tryEnter()) throw FuyaoFailure.unavailable();
+                try {
+                    return decode.apply(exchange(path, params));
+                } catch (FuyaoFailure ex) {
+                    if (ex.serviceFailure()) call.failed();
+                    throw ex;
+                } catch (RuntimeException ex) {
+                    if (!Thread.currentThread().isInterrupted()) call.failed();
+                    log.warn("Fuyao {} request failed ({})", path, ex.getClass().getSimpleName());
+                    throw FuyaoFailure.unavailable();
+                }
+            }
         } finally {
             slots.release();
             log.debug("Fuyao {} elapsedMs={}", path, (System.nanoTime() - started) / 1_000_000);
         }
     }
 
+    private JsonNode exchange(String path, Map<String, ?> params) {
+        return http.get().uri(builder -> {
+            UriBuilder uri = builder.path(path);
+            params.forEach((k, v) -> uri.queryParam(k, "{" + k + "}"));
+            return uri.build(params);
+        }).exchange((request, response) -> {
+            int status = response.getStatusCode().value();
+            if (status == 429) throw failure(path, 4001, response.getHeaders());
+            if (status == 401 || status == 403) throw failure(path, 2003, response.getHeaders());
+            if (response.getStatusCode().is4xxClientError() && status != 408) throw FuyaoFailure.requestRejected();
+            if (!response.getStatusCode().is2xxSuccessful()) throw FuyaoFailure.unavailable();
+            JsonNode body = JSON.readTree(response.getBody());
+            if (!body.path("code").isIntegralNumber()) throw FuyaoFailure.unavailable();
+            int code = body.path("code").asInt(-1);
+            String requestId = body.path("request_id").asString("");
+            if (!requestId.matches("[A-Za-z0-9_\\-]{1,100}")) requestId = "-";
+            log.debug("Fuyao path={} status={} code={} requestId={} count={}", path, status, code,
+                    requestId, params.containsKey("thscodes") ? params.get("thscodes").toString().split(",").length : 0);
+            if (code != 0) throw failure(path, code, response.getHeaders());
+            JsonNode data = body.path("data");
+            if (!data.isObject()) throw FuyaoFailure.unavailable();
+            return data;
+        });
+    }
+
     private <T> Page<T> get(String path, Map<String, ?> params, Class<T> type) {
-        var data = request(path, params);
+        return request(path, params, data -> page(data, type));
+    }
+
+    private <T> Page<T> page(JsonNode data, Class<T> type) {
         if (!data.path("item").isArray()) throw FuyaoFailure.unavailable();
         try {
             Page<T> page = JSON.convertValue(data, JSON.getTypeFactory().constructParametricType(Page.class, type));

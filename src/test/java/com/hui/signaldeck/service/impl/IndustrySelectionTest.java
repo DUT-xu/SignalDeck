@@ -100,6 +100,9 @@ class IndustrySelectionTest {
             assertThrows(BusinessException.class,() -> service.detail(id,"600011.SH"));
             db.saveText(id,"600001.SH","v1","测试");
             assertEquals("测试",db.cached(id,"600001.SH","v1"));
+            assertEquals(1,db.replaceRejected(id,"600001.SH","v1","测试","复核替换"));
+            assertEquals(0,db.replaceRejected(id,"600001.SH","v1","测试","并发写入"));
+            assertEquals("复核替换",db.cached(id,"600001.SH","v1"));
             assertNull(db.cached(id,"600001.SH","v2"));
             verify(client,times(1)).constituents(board);
             var pilot = new FinancialPilot(financial,db,client,"");

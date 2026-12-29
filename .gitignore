@@ -1,5 +1,14 @@
 HELP.md
 /src/main/resources/application.yml
+/src/main/resources/application*.yaml
+/src/main/resources/application-*.yml
+/src/main/resources/application-local.properties
+/config/
+/.signaldeck/
+.env
+.env.*
+!.env.example
+*.log
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/

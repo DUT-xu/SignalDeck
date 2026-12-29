@@ -1,5 +1,6 @@
 package com.hui.signaldeck.ai;
 
+import com.hui.signaldeck.security.RequestGate;
 import com.hui.signaldeck.annotation.AuthCheck;
 import com.hui.signaldeck.common.*;
 import com.hui.signaldeck.constant.UserConstant;
@@ -21,7 +22,7 @@ import java.util.Map;
 public class SelectionController {
     public record Request(String runId,String code,Boolean combined) {}
     private final CombinedSelection combined;
-    private static final String PROMPT = "v2";
+    private static final String PROMPT = "v3";
     private final IndustrySelection selection;
     private final AnalysisController analysis;
     private final SelectionMapper db;
@@ -66,18 +67,35 @@ public class SelectionController {
 
     @AuthCheck
     @PostMapping(value="/explain",consumes=MediaType.APPLICATION_JSON_VALUE,produces=MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter explain(@RequestBody Request request,
+    @RequestGate.Guard(RequestGate.Route.AI)
+    public SseEmitter explain(jakarta.servlet.http.HttpServletRequest http,
             @SessionAttribute(value=UserConstant.USER_LOGIN_STATE,required=false) User user) {
+        var request = AiRequests.read(http,Request.class);
+        var kind = request != null && Boolean.TRUE.equals(request.combined()) ? AiLedger.Kind.FINANCE : AiLedger.Kind.SELECTION;
+        if (request == null || !AiRequests.validCode(request.code()) || request.runId() == null
+                || !request.runId().matches("[a-zA-Z0-9_-]{1,64}") || user == null || user.getId() == null) {
+            InputFailure.INVALID_REQUEST.record(kind,InputFailure.Stage.REQUEST);
+            return AnalysisController.reject(new SseEmitter(), "请求无效，请重新选择候选股票。");
+        }
         var evidence = Boolean.TRUE.equals(request.combined()) ? combined.evidence(request.runId(),request.code()) : null;
         var detail = evidence == null ? selection.detail(request.runId(),request.code()) : evidence.detail();
-        String version = evidence == null ? PROMPT : "finance-v2-p1";
+        String version = evidence == null ? PROMPT : "finance-v3-p1";
         String id = detail.runId(), code = detail.stock().code();
+        if (!request.runId().equals(id) || !request.code().equals(code)
+                || !SelectionNarrative.validDate(detail.date()) || (evidence != null && !SelectionNarrative.valid(evidence))) {
+            InputFailure.INVALID_FACTS.record(kind,InputFailure.Stage.FACTS);
+            return AnalysisController.reject(new SseEmitter(), "候选数据不完整，请刷新后重试。");
+        }
         // 只发送冻结的指标，不接收自由提示，不发送自选、账户或 K 线明细。
         String cached = null;
         try { cached = db.cached(id,code,version); }
-        catch (RuntimeException ex) { log.warn("选股解读缓存读取失败 run={} code={} type={}",id,code,ex.getClass().getSimpleName()); }
+        catch (RuntimeException ex) { log.warn("选股解读缓存读取失败 operation={}",kind); }
+        String previous = cached;
         return analysis.explain(user.getId(),id+code+version,
                 evidence == null ? SelectionNarrative.from(detail) : SelectionNarrative.from(evidence),cached,
-                value -> db.saveText(id,code,version,value));
+                value -> {
+                    if (previous == null) db.saveText(id,code,version,value);
+                    else db.replaceRejected(id,code,version,previous,value);
+                });
     }
 }
