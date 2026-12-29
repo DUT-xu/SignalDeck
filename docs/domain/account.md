@@ -1,10 +1,4 @@
 # 用户与会话
-## AUTH-05 刷新恢复导航
-
-会话检查后，[导航状态](../../signaldeck-front/src/useNavigation.ts) 从当前浏览器历史条目恢复主页面、AI 洞察子页和资讯栏目。不同账号与访客按身份隔离。全新入口默认行情，子页默认个股分析和快讯。切换时仅更新当前条目，不改变地址或增加后退步骤。历史写入受限时仍可在页面内切换。
-
-导航只记录身份范围及允许的页面选项，不能用于鉴权。刷新后重新读取页面数据，不保存报告、搜索、弹窗或个股选择，不自动发起 AI 生成。恢复资讯和 AI 洞察时跳过行情概览与轮询，回到行情时正常加载。见 [导航回归用例](../../signaldeck-front/tests/navigation.test.js)。
-
 
 ## AUTH-01 身份来源
 
@@ -23,5 +17,11 @@
 ## AUTH-04 实例入口分组流控
 
 [RequestFlow](../../src/main/java/com/hui/signaldeck/security/RequestFlow.java) 对注册、登录、AI、行情、资讯独立计量。在已有入口来源与账号检查之后、参数解析之前执行。注册与登录提交默认分别为每实例每秒 5、20 次。超限返回 42900，不调用业务读写。读取会话和退出不占用登录额度。通过原有检查的注册和 AI 请求已计一次尝试。预检和异步再分派不重复扣减。参数与回退见[运行说明](../standards/ai-security.md)。 见 [MVC 测试](../../src/test/java/com/hui/signaldeck/security/RequestFlowMvcTest.java) 与 [规则测试](../../src/test/java/com/hui/signaldeck/security/RequestFlowTest.java)。
+
+## AUTH-05 刷新恢复导航
+
+会话检查后，[导航状态](../../signaldeck-front/src/useNavigation.ts) 从当前浏览器历史条目恢复主页面、AI 洞察子页和资讯栏目。不同账号与访客按身份隔离。全新入口默认行情，子页默认个股分析和快讯。切换时仅更新当前条目，不改变地址或增加后退步骤。历史写入受限时仍可在页面内切换。
+
+导航只记录身份范围及允许的页面选项，不能用于鉴权。刷新后重新读取页面数据，不保存报告、搜索、弹窗或个股选择，不自动发起 AI 生成。恢复资讯和 AI 洞察时跳过行情概览与轮询，回到行情时正常加载。见 [导航回归用例](../../signaldeck-front/tests/navigation.test.js)。
 
 **核对入口** [用户服务](../../src/main/java/com/hui/signaldeck/service/impl/UserServiceImpl.java) · [权限拦截](../../src/main/java/com/hui/signaldeck/aop/AuthInterceptor.java) · [用户入口](../../src/main/java/com/hui/signaldeck/controller/UserController.java) · [页面会话](../../signaldeck-front/src/App.vue)。[行情隔离测试](../../src/test/java/com/hui/signaldeck/controller/MarketControllerTest.java) 和 [自选切号用例](../../signaldeck-front/tests/watchlist.test.js) 覆盖部分边界，尚未找到独立覆盖完整注册、登录、退出和管理员权限矩阵的测试。
