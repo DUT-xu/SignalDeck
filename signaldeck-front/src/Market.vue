@@ -25,6 +25,7 @@ import Brand from './Brand.vue'
 import TrendLine from './TrendLine.vue'
 import StockFacts from './StockFacts.vue'
 import SectorBoard from './SectorBoard.vue'
+import IndexConstituents from './IndexConstituents.vue'
 import { price, pct, color } from './market'
 import { followStats, isIndex, timestamp } from './quotes'
 import { useMarket } from './useMarket'
@@ -78,6 +79,8 @@ const {
   list,
   matches,
   overview,
+  indexBoard,
+  loadIndexBoard,
   groups,
   activeGroup,
   chartRows,
@@ -363,6 +366,9 @@ function submitSearch() {
           <TrendLine :stock="s" highlight />
         </button>
       </div>
+      <IndexConstituents v-if="tab === '行情' && activeGroup > 0 && selected"
+        :index="selected" :board="indexBoard" :preview="preview" :status="status.constituents"
+        @select="select($event)" @retry="loadIndexBoard" />
       <div
         ref="workspace"
         class="workspace"

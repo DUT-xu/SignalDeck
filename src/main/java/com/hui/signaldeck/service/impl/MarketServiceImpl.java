@@ -27,6 +27,7 @@ public class MarketServiceImpl implements MarketService {
     private final MarketReference reference;
     private final MarketHistory history;
     private final MarketSectors sectors;
+    private final IndexConstituents constituents;
     private final MarketNews news;
     private final Clock clock;
     private final Duration activeTtl;
@@ -52,6 +53,7 @@ public class MarketServiceImpl implements MarketService {
         reference = new MarketReference(client, clock);
         history = new MarketHistory(client, clock, reference);
         sectors = new MarketSectors(client, clock, history, reference, this::fresh);
+        constituents = new IndexConstituents(client, clock, reference, this::fresh);
         news = new MarketNews(client, clock);
     }
 
@@ -101,6 +103,11 @@ public class MarketServiceImpl implements MarketService {
     @Override
     public Quotes overview() {
         return fetch(INDICES, true);
+    }
+
+    @Override
+    public IndexBoard constituents(String code) {
+        return constituents.board(code);
     }
 
     @Override

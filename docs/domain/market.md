@@ -29,6 +29,12 @@ MarketSectors 的 boards 缓存按 industry、cn_concept 两类键存整组快�
 
 行情控制器中除资讯外的查询共享每实例默认 100 QPS。组限流在进入业务前返回 42900，不消耗下游行情调用。放行后仍按原有规则鉴权，经过 execute 的查询仍受每账号每分钟 60 次限制。 见 [MVC 测试](../../src/test/java/com/hui/signaldeck/security/RequestFlowMvcTest.java) 与 [规则测试](../../src/test/java/com/hui/signaldeck/security/RequestFlowTest.java)。
 
+## MKT-07 指数成分股行情
+
+登录后 GET /api/market/constituents?code=000300.SH，限上证50、沪深300、中证500、中证1000、科创50和创业板50。按[同花顺指数成分](https://fuyao.aicubes.cn/docs/api-reference/a-share-index/)完整代码去重，使用个股目录核对股票与名称。以指数代码和上海日期缓存名单一小时，最多六项。每批最多 200 只，请求最多五批[个股快照](https://fuyao.aicubes.cn/docs/api-reference/prices/)。按指数缓存整榜，最多六项，五分钟后过期，其间沿用 MKT-02 判断新鲜度。允许回退的故障只使用抓取不足 120 秒的整榜，保留原时间并标记缓存。
+
+总数按成分名单计算。有效数取最新快照上海日期内，最新价为正且有涨跌幅的股票数。涨跌幅为相对昨收的百分数，零为平盘。榜单时点取各批快照的最新时间。成交额按元排正值前十，反映交易活跃度，未采用指数权重。涨幅榜取正值降序，跌幅榜取负值升序，同值按完整代码升序。预览使用虚构样本。见[聚合实现](../../src/main/java/com/hui/signaldeck/service/impl/IndexConstituents.java)、[榜单组件](../../signaldeck-front/src/IndexConstituents.vue)、[后端测试](../../src/test/java/com/hui/signaldeck/service/impl/IndexConstituentsTest.java)和[预览测试](../../signaldeck-front/tests/indexBoard.test.js)。
+
 **核对入口** [代码目录](../../src/main/java/com/hui/signaldeck/service/impl/MarketReference.java) · [快照](../../src/main/java/com/hui/signaldeck/service/impl/MarketServiceImpl.java) · [板块](../../src/main/java/com/hui/signaldeck/service/impl/MarketSectors.java) · [轮询](../../signaldeck-front/src/marketPolling.ts) · [量柱](../../signaldeck-front/src/market.ts) · [热力图](../../signaldeck-front/src/SectorHeatmap.vue)。
 
 **回归入口** [行情服务测试](../../src/test/java/com/hui/signaldeck/service/impl/MarketServiceTest.java) · [轮询测试](../../signaldeck-front/tests/marketPolling.test.js) · [指标测试](../../signaldeck-front/tests/indicators.test.js) · [热力图测试](../../signaldeck-front/tests/heatmap.test.js)。

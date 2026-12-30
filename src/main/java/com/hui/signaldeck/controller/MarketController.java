@@ -96,6 +96,15 @@ public class MarketController {
     }
 
     @AuthCheck
+    @Operation(summary = "规模和特色指数成分股成交额、涨幅和跌幅前十")
+    @GetMapping("/constituents")
+    public BaseResponse<IndexBoard> constituents(
+            @Parameter(hidden = true) @SessionAttribute(value = UserConstant.USER_LOGIN_STATE, required = false) User user,
+            @RequestParam(defaultValue = "") String code) {
+        return execute(user, () -> market.constituents(code));
+    }
+
+    @AuthCheck
     @Operation(summary = "行业、概念板块排行与近 20 日走势", description = "tag 为 industry 或 cn_concept，"
             + "sort 为 changePct 或 turnover，order 为 desc 或 asc。page 从 1 开始，size 为 1 至 10。")
     @GetMapping("/sectors")

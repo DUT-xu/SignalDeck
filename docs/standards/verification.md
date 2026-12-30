@@ -31,7 +31,7 @@ npm.cmd run check
 | 影响面 | 建议入口 | 补充验收 |
 |---|---|---|
 | 用户、自选 | WatchlistServiceTest、MarketControllerTest、watchlist.test.js | 两个会话切号，争用最后一格，冲突后重新读，首尾移动 |
-| 行情、K 线 | MarketServiceTest、marketPolling.test.js、market.test.js、indicators.test.js | 跨午休、复权切换、缺历史、局部降级 |
+| 行情、K 线 | MarketServiceTest、IndexConstituentsTest、indexBoard.test.js、marketPolling.test.js、market.test.js、indicators.test.js | 跨午休、复权切换、缺历史、局部降级、成分股分批排名与指数切换 |
 | 板块 | sectors.test.js、heatmap.test.js | 行业与概念切换，10/30，昨收、空成交额 |
 | 资讯 | TopicImagesTest、news.test.js、watchNews.test.js | 增量与历史交错、长序号、切换标的、图片失败、自选增删及跨页同步、聚合去重与部分失败 |
 | 入口流控 | RequestFlowTest、RequestFlowMvcTest、RequestGateTest | 五组独立、阈值与恢复、来源检查顺序、异步再分派、JSON、SSE 和图片拒绝 |

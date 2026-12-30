@@ -13,6 +13,8 @@ class MarketControllerTest {
         var controller = new MarketController(new MarketServiceImpl(new FuyaoClient(false, ""), 15));
         try {
             User user = User.builder().id(1L).build();
+            assertEquals(40100, assertThrows(BusinessException.class,
+                    () -> controller.constituents(null, "000300.SH")).getCode());
             var error = assertThrows(BusinessException.class, () -> controller.overview(user));
             assertEquals(50001, error.getCode());
             assertEquals("行情暂时不可用，请稍后重试。", error.getMessage());
@@ -23,6 +25,8 @@ class MarketControllerTest {
             assertEquals(50001, assertThrows(BusinessException.class,
                     () -> controller.quotes(user, "")).getCode());
             User other = User.builder().id(2L).build();
+            assertEquals(40000, assertThrows(BusinessException.class,
+                    () -> controller.constituents(other, "000001.SH")).getCode());
             assertEquals(40000, assertThrows(BusinessException.class,
                     () -> controller.quotes(other, "")).getCode());
         } finally {

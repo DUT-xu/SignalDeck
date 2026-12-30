@@ -16,6 +16,7 @@ public interface MarketService {
     boolean isTradingDay();
     /** 按首页三组指数顺序返回可用快照，附最近最多 30 个已完成交易日的收盘价。 */
     Quotes overview();
+    IndexBoard constituents(String code);
     /** 按全类别的可用报价排名，分页后只取本页走势。 */
     SectorPage sectors(String tag, String sort, String order, int page, int size);
     /** 提供整个分类的可用板块，由前端按成交额选取热力图范围。 */

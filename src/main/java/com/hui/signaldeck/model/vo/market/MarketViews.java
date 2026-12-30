@@ -27,6 +27,13 @@ public final class MarketViews {
     /** 批量查询允许部分成功。unavailableCodes 中的代码无可用报价，不能按零价格处理。 */
     public record Quotes(List<Quote> items, List<String> unavailableCodes) {}
 
+    public record Constituent(String thscode, String name, BigDecimal lastPrice, BigDecimal changePct,
+                              BigDecimal turnover, long snapshotTime) {}
+
+    /** total 为去重后的成分数，涨平跌三项之和为同一交易日期有有效报价的数量。 */
+    public record IndexBoard(String code, int total, int up, int flat, int down, long snapshotTime, boolean stale,
+                             List<Constituent> active, List<Constituent> gainers, List<Constituent> losers) {}
+
     /** total 是可展示的板块数。previousCloseOnly 为真时仅按代码展示昨收，不参与当日排名。 */
     public record SectorPage(String tag, String sort, String order, int page, int size,
                              int total, int unavailableCount, boolean stale, boolean previousCloseOnly,

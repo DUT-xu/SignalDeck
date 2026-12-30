@@ -2,7 +2,7 @@
 import { marketApi, userApi } from '../src/api.ts'
 import { readAnalysis } from '../src/analysisStream.ts'
 import type { LoginUser, WatchChange } from '../src/types/account'
-import type { History, NewsPage, Instrument, Quotes } from '../src/types/market'
+import type { History, NewsPage, Instrument, Quotes, IndexBoard } from '../src/types/market'
 import type { SelectionResult, CombinedView, SelectionDetail, SelectionView } from '../src/types/selection'
 import type { ValidationRoutes, Horizon } from '../src/types/validation'
 import type { AnalysisFacts, TechnicalRequest } from '../src/types/analysis'
@@ -19,6 +19,7 @@ export async function checkEndpoints(signal: AbortSignal, response: Response) {
   expectType<WatchChange<'remove'>>({ version: 1, thscode: '600000.SH' })
 
   expectType<Quotes>(await marketApi('overview', {}, signal))
+  expectType<IndexBoard>(await marketApi('constituents', { code: '000300.SH' }, signal))
   expectType<History>(await marketApi('bars', { code: '600000.SH', interval: '1mo' }, signal))
   expectType<Instrument[]>(await marketApi('search', { q: '6000', limit: 8 }, signal))
   expectType<NewsPage>(await marketApi('news', { channel: 'flash', cursor: '123' }, signal))

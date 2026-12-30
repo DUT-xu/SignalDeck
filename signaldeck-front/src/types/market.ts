@@ -41,6 +41,26 @@ export interface Quotes {
   items: Quote[]
   unavailableCodes: string[]
 }
+export interface Constituent {
+  thscode: string
+  name: string
+  lastPrice: number
+  changePct: number
+  turnover: Value
+  snapshotTime: number
+}
+export interface IndexBoard {
+  code: string
+  total: number
+  up: number
+  flat: number
+  down: number
+  snapshotTime: number
+  stale: boolean
+  active: Constituent[]
+  gainers: Constituent[]
+  losers: Constituent[]
+}
 export interface Sector extends Snapshot {
   previousClose: Value
 }
@@ -103,6 +123,7 @@ type Query<P, R> = { params: P; result: R }
 type Empty = Record<string, never>
 export interface MarketEndpoints {
   overview: Query<Empty, Quotes>
+  constituents: Query<{ code: string }, IndexBoard>
   'trading-day': Query<Empty, boolean>
   quotes: Query<{ codes: string }, Quotes>
   industries: Query<{ codes: string }, Record<string, string[]>>

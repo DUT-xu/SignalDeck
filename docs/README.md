@@ -7,7 +7,7 @@
 | 需求 | 规则 | 主规格 | 关键边界 |
 |---|---|---|---|
 | [用户与会话](domain/account.md) | AUTH-01 至 05 | [验收场景](../openspec/specs/account/spec.md) | 登录、角色、预览隔离、注册与登录限流、刷新恢复导航 |
-| [行情与 K 线](domain/market.md) | MKT-01 至 06 | [验收场景](../openspec/specs/market/spec.md) | 标的、时钟、复权、板块 |
+| [行情与 K 线](domain/market.md) | MKT-01 至 07 | [验收场景](../openspec/specs/market/spec.md) | 标的、时钟、复权、板块、指数成分股 |
 | [自选股](domain/watchlist.md) | WATCH-01 至 05 | [验收场景](../openspec/specs/watchlist/spec.md) | 名额、首次导入、版本、排序、自选资讯同步 |
 | [资讯](domain/news.md) | NEWS-01 至 06 | [验收场景](../openspec/specs/news/spec.md) | 频道、游标、缓存、自选资讯 |
 | [AI 洞察](domain/ai.md) | AI-01 至 13 | [验收场景](../openspec/specs/ai/spec.md) | 事实核验、内容审核、脱敏日志、SSE、凭据、限流、预算和熔断 |

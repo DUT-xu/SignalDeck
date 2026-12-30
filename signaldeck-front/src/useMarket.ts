@@ -1,6 +1,6 @@
 type Snapshot = Omit<ScreenStock, 'name' | 'code'> & {closes: number[]}
 import type { LoginUser } from './types/account'
-import type { MarketEndpoints, MarketResult, Valuation, History } from './types/market'
+import type { MarketEndpoints, MarketResult, Valuation, History, IndexBoard } from './types/market'
 import type { CandleRow, StockId, ScreenStock, SectorQuery, SectorBoard } from './types/ui'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { marketApi } from './api'
@@ -61,6 +61,7 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
   const status = reactive<Record<string,string>>({ overview: '', quotes: '', bars: '', search: '', sectors: '' })
   const sectorQuery = ref<SectorQuery>({ tag: 'industry', sort: 'changePct', order: 'desc', page: 1, size: 6 })
   const sectors = ref<SectorBoard | null>(null)
+  const indexBoard = ref<IndexBoard | null>(null)
   const heatmap = ref(false)
   const results = ref<StockId[]>([])
   const rows = ref<CandleRow[]>([])
@@ -267,6 +268,22 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
     if (controllers.get('trends') === controller) controllers.delete('trends')
   }
 
+  // 成分榜只跟随规模、特色两组当前选中的指数，复用行情的交易日调度和请求取消。
+  const boardCode = computed(() => tab.value === '行情' && activeGroup.value > 0 ? indexCode.value : undefined)
+  function loadIndexBoard() {
+    const code = boardCode.value
+    if (!code || preview) return
+    return load('constituents', { code }, data => {
+      if (data.code !== code) throw new Error('invalid index')
+      indexBoard.value = data
+    }, !!indexBoard.value)
+  }
+  watch(boardCode, (_, __, cleanup) => {
+    indexBoard.value = null
+    status.constituents = ''
+    cleanup(() => controllers.get('constituents')?.abort())
+    loadIndexBoard()
+  })
   function loadOverview(quiet = false) {
     return load(
       'overview',
@@ -409,6 +426,7 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
       activeGroup.value = group
       switchTab('行情')
     } else {
+      if (s.name && s.name !== s.code) names[s.code] = s.name
       watchCode.value = s.code
       switchTab('自选股')
     }
@@ -420,6 +438,7 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
     if (preview || document.hidden) return
     if (manual && tab.value === '自选股') syncWatch()
     if (!controllers.has('overview')) loadOverview(true)
+    if (!controllers.has('constituents')) loadIndexBoard()
     if (!controllers.has('sectors')) loadSectors()
     if (!controllers.has('quotes')) loadQuotes(true)
     if (manual && !controllers.has('industries')) loadIndustries()
@@ -545,6 +564,8 @@ export function useMarket(user: LoginUser | null, expire: () => void) {
     list,
     matches,
     overview,
+    indexBoard,
+    loadIndexBoard,
     groups,
     activeGroup,
     chartRows,
